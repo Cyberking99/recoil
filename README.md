@@ -1,0 +1,43 @@
+# Recoil
+
+Cross-chain intents where solver repayment is settled by a Reactive contract — no relayer, no optimistic oracle.
+
+Built for the Reactive Omni Buildathon.
+
+## Structure
+
+```
+recoil/
+├── contracts/                 # Foundry project
+│   ├── src/
+│   │   ├── origin/            # IntentEscrow — locks user funds, settle() / refund()
+│   │   ├── destination/       # FillSettler — solvers fill here, emits Filled
+│   │   ├── reactive/          # RecoilReactive — subscribes to Filled, calls back settle()
+│   │   ├── interfaces/        # ERC-7683 + internal interfaces
+│   │   └── libraries/         # Intent struct, hashing
+│   ├── test/
+│   │   ├── unit/
+│   │   └── integration/       # full open → fill → react → settle flow
+│   └── script/                # deploy scripts per chain
+├── solver/                    # TypeScript (viem) solver bot
+│   └── src/
+├── shared/                    # used by solver + web
+│   ├── abis/                  # exported contract ABIs
+│   └── deployments/           # addresses per chain (JSON)
+└── web/                       # Next.js app + cross-chain settlement dashboard
+```
+
+## Flow
+
+1. User calls `open(intent)` on **IntentEscrow** (origin chain) — funds locked.
+2. Solver calls `fill(intent, repayTo)` on **FillSettler** (destination chain) — emits `Filled`.
+3. **RecoilReactive** (Reactive Network) reacts to `Filled` and requests a callback to the origin chain.
+4. **IntentEscrow.settle()** verifies the callback and releases funds to the solver.
+
+## Networks (testnet)
+
+| Role        | Chain            | Chain ID |
+|-------------|------------------|----------|
+| Origin      | Ethereum Sepolia | 11155111 |
+| Destination | Base Sepolia     | 84532    |
+| Reactive    | Reactive Lasna   | 5318007  |
