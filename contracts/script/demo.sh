@@ -14,6 +14,11 @@ SEPOLIA_FORGE_FLAGS=${SEPOLIA_FORGE_FLAGS:---gas-estimate-multiplier 1000}
 echo "==> Open intent on Sepolia"
 # shellcheck disable=SC2086
 forge script script/demo/OpenIntent.s.sol:OpenIntent --rpc-url "$SEPOLIA_RPC_URL" --broadcast --slow $SEPOLIA_FORGE_FLAGS
+if [ "${OPEN_ONLY:-0}" = "1" ]; then
+  echo "Opened $(jq -r .hash ../shared/deployments/last-intent.json). Leaving the fill to the solver bot."
+  exit 0
+fi
+
 echo "==> Fill on Base Sepolia"
 forge script script/demo/FillIntent.s.sol:FillIntent --rpc-url "$BASE_SEPOLIA_RPC_URL" --broadcast --slow
 FILLED_AT=$(date +%s)

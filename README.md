@@ -58,6 +58,20 @@ forge test
    ./script/demo.sh
    ```
 
+## Solver bot
+
+Watches `IntentOpened` on Sepolia, checks the intent (escrow, settler, pair, deadline, price),
+fills on Base Sepolia, then tracks the Reactive settlement back on Sepolia.
+
+```bash
+cd solver && pnpm install
+pnpm start                                   # terminal 1: run the solver
+OPEN_ONLY=1 ../contracts/script/demo.sh      # terminal 2: open an intent, let the bot fill it
+pnpm test                                    # unit tests for the fill decision
+```
+
+After changing contracts, regenerate the shared ABIs with `./scripts/export-abis.sh`.
+
 > The escrow only accepts ERC-20 inputs: Reactive takes callback fees from the escrow's native
 > balance, so user funds are kept out of it. Use WETH for ETH.
 
