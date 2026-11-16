@@ -6,15 +6,15 @@ import { TestToken } from "../../src/mocks/TestToken.sol";
 import { Intent } from "../../src/libraries/IntentLib.sol";
 import { DemoBase } from "./DemoBase.s.sol";
 
-/// @notice Demo (Base Sepolia): act as the solver and fill the last opened intent.
+/// @notice Demo (run on the DESTINATION chain): act as the solver and fill the last opened intent.
 ///         Uses SOLVER_PRIVATE_KEY if set, otherwise the deployer key.
 contract FillIntent is DemoBase {
     function run() external {
-        _setUp(DEST);
+        (Intent memory intent,) = _loadIntent();
+        _setUp(intent.destChainId);
         uint256 solverKey = vm.envOr("SOLVER_PRIVATE_KEY", deployerKey);
         address solver = vm.addr(solverKey);
 
-        (Intent memory intent,) = _loadIntent();
         FillSettler settler = FillSettler(intent.destSettler);
         TestToken usdc = TestToken(intent.outputToken);
         uint256 amountOut = intent.minOutput;
