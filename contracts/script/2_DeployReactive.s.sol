@@ -16,6 +16,7 @@ contract DeployReactive is BaseScript {
         reactive.addSettler(DEST, settler);
         vm.stopBroadcast();
 
+        vm.serializeUint("reactive", "startBlock", block.number);
         string memory json = vm.serializeAddress("reactive", "RecoilReactive", address(reactive));
         vm.writeJson(json, _path(REACTIVE));
     }

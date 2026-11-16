@@ -72,6 +72,26 @@ pnpm test                                    # unit tests for the fill decision
 
 After changing contracts, regenerate the shared ABIs with `./scripts/export-abis.sh`.
 
+## Dashboard
+
+Live settlement timeline for every intent: opened (Sepolia) → filled (Base Sepolia) → reacted
+(Reactive Lasna) → repaid (Sepolia), with median settlement time and contract health.
+
+```bash
+cd web && pnpm install && pnpm dev     # http://localhost:3000
+```
+
+The indexer runs server-side (RPC URLs from `.env` never reach the browser):
+
+- **Sepolia / Lasna:** full history from the deploy block (`startBlock` in `shared/deployments`).
+- **Base Sepolia:** ~5 blocks/s and free-tier RPCs cap `eth_getLogs` at 10 blocks, so history isn't
+  scanned. Each Reactive reaction carries the fill's `LogRecord` (block, tx hash, data) in the Lasna
+  transaction input, so fills are recovered exactly from Lasna; a live tail on Base shows new fills early.
+- **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
+  intents are flagged as "Callback failed".
+
+Brand: Midnight Signal palette, Plus Jakarta Sans + JetBrains Mono (see `web/brand.md`).
+
 > The escrow only accepts ERC-20 inputs: Reactive takes callback fees from the escrow's native
 > balance, so user funds are kept out of it. Use WETH for ETH.
 

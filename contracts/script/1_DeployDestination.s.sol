@@ -17,6 +17,7 @@ contract DeployDestination is BaseScript {
 
         string memory obj = "dest";
         vm.serializeAddress(obj, "FillSettler", address(settler));
+        vm.serializeUint(obj, "startBlock", block.number);
         string memory json = vm.serializeAddress(obj, "TestUSDC", address(usdc));
         vm.writeJson(json, _path(DEST));
     }

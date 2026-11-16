@@ -21,6 +21,7 @@ contract DeployOrigin is BaseScript {
 
         string memory obj = "origin";
         vm.serializeAddress(obj, "IntentEscrow", address(escrow));
+        vm.serializeUint(obj, "startBlock", block.number);
         string memory json = vm.serializeAddress(obj, "TestWETH", address(weth));
         vm.writeJson(json, _path(ORIGIN));
     }
