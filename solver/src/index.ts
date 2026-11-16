@@ -30,6 +30,8 @@ interface Clients {
   logs: PublicClient; // eth_getLogs scans
   wallet: WalletClient;
   cursor: bigint;
+  /** current eth_getLogs span; halves on RPC errors, grows back to rc.logChunk */
+  chunk: bigint;
 }
 
 const clients = new Map<number, Clients>();
@@ -40,6 +42,7 @@ for (const rc of CHAINS) {
     logs: createPublicClient({ chain: rc.chain, transport: http(rc.logsRpc) }) as PublicClient,
     wallet: createWalletClient({ account, chain: rc.chain, transport: http(rc.rpc) }),
     cursor: 0n,
+    chunk: rc.logChunk,
   });
 }
 const c = (id: number | bigint) => {
@@ -51,6 +54,8 @@ const c = (id: number | bigint) => {
 const pairs = buildPairs();
 const decimals: Record<string, number> = {};
 const seen = new Set<Hex>();
+/** Intents whose fill attempt failed transiently (RPC error, race): retried every loop until their deadline. */
+const retries = new Map<Hex, { intent: Intent; openedAt: number; attempts: number }>();
 const pending = new Map<Hex, { originChainId: number; openedAt: number; filledAt: number }>();
 
 async function loadDecimals() {
@@ -83,8 +88,8 @@ async function ensureLiquidity(dest: Clients, token: Address, amount: bigint) {
   }
 }
 
-async function handleIntent(intentHash: Hex, intent: Intent, openedAt: number) {
-  if (seen.has(intentHash)) return;
+async function handleIntent(intentHash: Hex, intent: Intent, openedAt: number, isRetry = false) {
+  if (seen.has(intentHash) && !isRetry) return;
   seen.add(intentHash);
   const origin = c(intent.originChainId);
   const destRc = chainById(intent.destChainId);
@@ -148,25 +153,52 @@ async function checkSettlements() {
 async function pollOrigin(o: Clients) {
   const head = await o.logs.getBlockNumber();
   while (o.cursor <= head) {
-    const to = o.cursor + o.rc.logChunk - 1n < head ? o.cursor + o.rc.logChunk - 1n : head;
-    const events = await o.logs.getContractEvents({
-      address: o.rc.escrow!,
-      abi: IntentEscrowAbi,
-      eventName: "IntentOpened",
-      fromBlock: o.cursor,
-      toBlock: to,
-    });
+    const to = o.cursor + o.chunk - 1n < head ? o.cursor + o.chunk - 1n : head;
+    let events;
+    try {
+      events = await o.logs.getContractEvents({
+        address: o.rc.escrow!,
+        abi: IntentEscrowAbi,
+        eventName: "IntentOpened",
+        fromBlock: o.cursor,
+        toBlock: to,
+      });
+    } catch (err) {
+      // Range rejected or flaky RPC: shrink the span and try again next loop.
+      if (o.chunk > 1n) o.chunk = o.chunk / 2n;
+      throw err;
+    }
+    if (o.chunk < o.rc.logChunk) o.chunk = o.chunk * 2n > o.rc.logChunk ? o.rc.logChunk : o.chunk * 2n;
     for (const ev of events) {
       const { intentHash, intent } = ev.args;
       if (!intentHash || !intent) continue;
-      try {
-        await handleIntent(intentHash, intent as Intent, Date.now());
-      } catch (err) {
-        log("error", `${short(intentHash)} ${errMsg(err)}`);
-      }
+      await attempt(intentHash, intent as Intent, Date.now(), false);
     }
     o.cursor = to + 1n; // only advance once the chunk was fully processed
   }
+}
+
+/** Runs handleIntent; transient failures go to the retry queue instead of being dropped. */
+async function attempt(intentHash: Hex, intent: Intent, openedAt: number, isRetry: boolean) {
+  try {
+    await handleIntent(intentHash, intent, openedAt, isRetry);
+    retries.delete(intentHash);
+  } catch (err) {
+    const r = retries.get(intentHash) ?? { intent, openedAt, attempts: 0 };
+    r.attempts++;
+    const expired = BigInt(intent.fillDeadline) <= BigInt(Math.floor(Date.now() / 1000)) + config.deadlineBufferSec;
+    if (expired || r.attempts > config.maxRetries) {
+      retries.delete(intentHash);
+      log("error", `${short(intentHash)} giving up after ${r.attempts} attempt(s): ${errMsg(err)}`);
+    } else {
+      retries.set(intentHash, r);
+      log("retry", `${short(intentHash)} attempt ${r.attempts} failed (${errMsg(err)}); will retry`);
+    }
+  }
+}
+
+async function runRetries() {
+  for (const [intentHash, r] of retries) await attempt(intentHash, r.intent, r.openedAt, true);
 }
 
 /** Converts the lookback window from seconds to blocks using the chain's recent block time. */
@@ -194,6 +226,7 @@ async function main() {
     await Promise.all(
       origins.map((o) => pollOrigin(o).catch((err) => log("error", `${o.rc.name} poll failed, retrying: ${errMsg(err)}`))),
     );
+    await runRetries();
     await checkSettlements().catch((err) => log("error", `settlement check failed: ${errMsg(err)}`));
     await new Promise((r) => setTimeout(r, config.pollMs));
   }

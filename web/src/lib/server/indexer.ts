@@ -160,7 +160,9 @@ class Indexer {
 
   private async tick() {
     this.budget = REQUESTS_PER_TICK;
-    if (this.tokens.size === 0) await this.loadTokens();
+    // Retried every tick until every route token's metadata has loaded (RPCs fail transiently).
+    const expected = routeChains.reduce((n, c) => n + (c.inputToken ? 1 : 0) + (c.outputToken ? 1 : 0), 0);
+    if (this.tokens.size < expected) await this.loadTokens();
 
     await Promise.all([...this.pub.keys()].map((k) => this.refreshHead(k)));
 
@@ -391,7 +393,7 @@ class Indexer {
           .filter((a): a is Address => Boolean(a))
           .map(async (address) => {
             const client = this.pub.get(String(c.id));
-            if (!client) return;
+            if (!client || this.tokens.has(`${c.id}:${address.toLowerCase()}`)) return;
             try {
               const [symbol, decimals] = await Promise.all([
                 client.readContract({ address, abi: TestTokenAbi, functionName: "symbol" }),

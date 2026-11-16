@@ -23,9 +23,9 @@ LASNA_FORGE_FLAGS=${LASNA_FORGE_FLAGS:-}
 BASE_FORGE_FLAGS=${BASE_FORGE_FLAGS:---gas-estimate-multiplier 200}
 UNICHAIN_FORGE_FLAGS=${UNICHAIN_FORGE_FLAGS:---gas-estimate-multiplier 200}
 
-run() { # run <script> <rpc> [extra flags...]
+run() { # run <script> <rpc> [extra flags...]   (never echo the RPC URL: it may contain an API key)
   local script=$1 rpc=$2; shift 2
-  echo "==> $script @ $rpc"
+  echo "==> $script @ chain $(cast chain-id --rpc-url "$rpc")"
   forge script "$script" --rpc-url "$rpc" --broadcast --slow "$@"
 }
 

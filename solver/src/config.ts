@@ -58,7 +58,8 @@ export const CHAINS: RouteChain[] = [
   routeChain(
     unichainSepolia,
     unichainRpc,
-    process.env.UNICHAIN_SEPOLIA_LOGS_RPC_URL ?? unichainRpc,
+    // Log scans stay on the public RPC (1000-block ranges) even if a private RPC is set for reads/txs.
+    process.env.UNICHAIN_SEPOLIA_LOGS_RPC_URL ?? "https://sepolia.unichain.org",
     BigInt(process.env.UNICHAIN_SEPOLIA_LOG_CHUNK ?? 1000),
   ),
   routeChain(
@@ -100,8 +101,10 @@ export const config = {
   /** mint test tokens when the solver's balance is short (testnet TestToken only) */
   demoMint: (process.env.SOLVER_DEMO_MINT ?? "true") === "true",
 
-  /** poll interval; Unichain makes 1s blocks and Base 200ms ones, so poll often */
-  pollMs: Number(process.env.SOLVER_POLL_MS ?? 1000),
+  /** poll interval; Unichain makes 1s blocks and Base 200ms ones. Public RPCs rate-limit below ~1s. */
+  pollMs: Number(process.env.SOLVER_POLL_MS ?? 1500),
+  /** transient fill failures are retried this many times (until the deadline) */
+  maxRetries: Number(process.env.SOLVER_MAX_RETRIES ?? 20),
   /** on boot, scan this many seconds back for intents opened while the solver was down */
   lookbackSec: Number(process.env.SOLVER_LOOKBACK_SEC ?? 120),
   settleTimeoutMs: Number(process.env.SOLVER_SETTLE_TIMEOUT_MS ?? 5 * 60_000),

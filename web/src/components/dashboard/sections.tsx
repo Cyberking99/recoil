@@ -196,7 +196,7 @@ export function LatencySection({ data }: { data: DashboardState }) {
           tag="Latency"
           lead="Every second,"
           accent="accounted for."
-          sub="Measured across the full loop on every settled intent, from block timestamps on each chain (1-second resolution)."
+          sub="Measured across the full loop on every settled intent, from block timestamps on each chain. Chains stamp blocks in whole seconds with their own clocks, so each hop is accurate to about ±1s."
         />
 
         {l.fillToRepay.n === 0 ? (

@@ -80,7 +80,8 @@ export const routeChains: RouteChainConfig[] = [
     "Unichain Sepolia",
     "Unichain",
     unichainRpc,
-    process.env.UNICHAIN_SEPOLIA_LOGS_RPC_URL ?? unichainRpc,
+    // Log scans stay on the public RPC (1000-block ranges) even if a private RPC is set for reads.
+    process.env.UNICHAIN_SEPOLIA_LOGS_RPC_URL ?? "https://sepolia.unichain.org",
     BigInt(process.env.UNICHAIN_SEPOLIA_LOG_CHUNK ?? 1000),
     "https://sepolia.uniscan.xyz",
     "0x775c9B990ADe401060B78D0e98684eEf8d2466C1",
