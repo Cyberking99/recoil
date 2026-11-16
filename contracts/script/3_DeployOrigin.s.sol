@@ -12,10 +12,10 @@ contract DeployOrigin is BaseScript {
         address reactive = _readAddress(REACTIVE, "RecoilReactive");
         address proxy = vm.envAddress("SEPOLIA_CALLBACK_PROXY");
         uint256 grace = vm.envOr("SETTLEMENT_GRACE", uint256(600));
-        uint256 feeBudget = vm.envOr("ESCROW_FEE_BUDGET", uint256(0.01 ether)); // Sepolia ETH for callbacks
+        uint256 feeBudget = vm.envOr("ESCROW_FEE_BUDGET", uint256(0.001 ether)); // Sepolia ETH for callbacks
 
         vm.startBroadcast(deployerKey);
-        IntentEscrow escrow = new IntentEscrow{ value: feeBudget }(proxy, reactive, grace);
+        IntentEscrow escrow = new IntentEscrow{ value: feeBudget }(proxy, reactive, grace, deployer);
         TestToken weth = new TestToken("Test WETH", "tWETH", 18);
         vm.stopBroadcast();
 

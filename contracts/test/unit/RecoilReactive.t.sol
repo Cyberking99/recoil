@@ -57,7 +57,7 @@ contract RecoilReactiveTest is RecoilFixture {
         assertEq(sys.callbackCount(), 1);
         assertEq(sys.lastCallback().chainId, ORIGIN);
         assertEq(sys.lastCallback().recipient, address(escrow));
-        assertEq(sys.lastCallback().gasLimit, reactive.CALLBACK_GAS_LIMIT());
+        assertEq(sys.lastCallback().gasLimit, reactive.callbackGasLimit());
         assertEq(
             sys.lastCallback().payload,
             abi.encodeCall(

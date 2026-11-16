@@ -17,7 +17,10 @@ contract RecoilReactive is AbstractReactive, Ownable {
     /// @dev Must equal IFillSettler.Filled.selector (asserted in tests).
     uint256 public constant FILLED_TOPIC_0 =
         uint256(keccak256("Filled(bytes32,uint256,address,address,address,uint256)"));
-    uint64 public constant CALLBACK_GAS_LIMIT = 300_000;
+    /// @notice Gas limit requested for settle() callbacks. The callback proxy withholds its own overhead
+    ///         (on Sepolia: _extraGas 150k + _maxChargeGas 50k) before forwarding, and settle() itself
+    ///         needs ~190k on Sepolia, so this must cover both. Fees are charged on gas used, not the limit.
+    uint64 public callbackGasLimit = 800_000;
 
     /// @notice chainId => FillSettler => registered
     mapping(uint256 => mapping(address => bool)) public isSettler;
@@ -27,6 +30,7 @@ contract RecoilReactive is AbstractReactive, Ownable {
     event SettlerAdded(uint256 indexed chainId, address indexed settler);
     event SettlerRemoved(uint256 indexed chainId, address indexed settler);
     event EscrowSet(uint256 indexed chainId, address indexed escrow);
+    event CallbackGasLimitSet(uint64 gasLimit);
     event SettlementRequested(
         bytes32 indexed intentHash,
         uint256 indexed originChainId,
@@ -67,7 +71,7 @@ contract RecoilReactive is AbstractReactive, Ownable {
 
         SYSTEM.requestCallbackV_1_0(
             ISystemContract.CallbackConfiguration_V_1_0({
-                chainId: originChainId, recipient: escrow, gasLimit: CALLBACK_GAS_LIMIT, payload: payload
+                chainId: originChainId, recipient: escrow, gasLimit: callbackGasLimit, payload: payload
             })
         );
 
@@ -96,6 +100,11 @@ contract RecoilReactive is AbstractReactive, Ownable {
     function setEscrow(uint256 chainId, address escrow) external onlyOwner {
         escrowOf[chainId] = escrow;
         emit EscrowSet(chainId, escrow);
+    }
+
+    function setCallbackGasLimit(uint64 gasLimit) external onlyOwner {
+        callbackGasLimit = gasLimit;
+        emit CallbackGasLimitSet(gasLimit);
     }
 
     /// @notice Pays any outstanding debt to the system contract from this contract's balance.

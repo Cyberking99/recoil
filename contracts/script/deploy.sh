@@ -15,6 +15,11 @@ set +a
 
 # Extra flags per network, e.g. LASNA_FORGE_FLAGS="--legacy" if Lasna rejects EIP-1559 txs.
 LASNA_FORGE_FLAGS=${LASNA_FORGE_FLAGS:-}
+# Sepolia charges far more for contract creation / storage than forge's local simulation models
+# (node estimate ~7x forge's), so scale the estimate. Gas is near-free on Sepolia.
+SEPOLIA_FORGE_FLAGS=${SEPOLIA_FORGE_FLAGS:---gas-estimate-multiplier 1000}
+# Resume from a later step after a failure, e.g. FROM_STEP=3 ./script/deploy.sh
+FROM_STEP=${FROM_STEP:-1}
 
 run() { # run <script> <rpc> [extra flags...]
   local script=$1 rpc=$2; shift 2
@@ -25,12 +30,13 @@ run() { # run <script> <rpc> [extra flags...]
 mkdir -p ../shared/deployments
 
 # shellcheck disable=SC2086
-run script/1_DeployDestination.s.sol:DeployDestination "$BASE_SEPOLIA_RPC_URL"
+if [ "$FROM_STEP" -le 1 ]; then run script/1_DeployDestination.s.sol:DeployDestination "$BASE_SEPOLIA_RPC_URL"; fi
 # shellcheck disable=SC2086
-run script/2_DeployReactive.s.sol:DeployReactive       "$LASNA_RPC_URL" $LASNA_FORGE_FLAGS
-run script/3_DeployOrigin.s.sol:DeployOrigin           "$SEPOLIA_RPC_URL"
+if [ "$FROM_STEP" -le 2 ]; then run script/2_DeployReactive.s.sol:DeployReactive "$LASNA_RPC_URL" $LASNA_FORGE_FLAGS; fi
 # shellcheck disable=SC2086
-run script/4_ConfigureReactive.s.sol:ConfigureReactive "$LASNA_RPC_URL" $LASNA_FORGE_FLAGS
+if [ "$FROM_STEP" -le 3 ]; then run script/3_DeployOrigin.s.sol:DeployOrigin "$SEPOLIA_RPC_URL" $SEPOLIA_FORGE_FLAGS; fi
+# shellcheck disable=SC2086
+if [ "$FROM_STEP" -le 4 ]; then run script/4_ConfigureReactive.s.sol:ConfigureReactive "$LASNA_RPC_URL" $LASNA_FORGE_FLAGS; fi
 
 echo
 echo "Deployed:"

@@ -4,6 +4,7 @@ pragma solidity ^0.8.29;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { AbstractCallback } from "@reactive/src/base/AbstractCallback.sol";
 import { IPayable } from "@reactive/src/interfaces/IPayable.sol";
 
@@ -16,7 +17,8 @@ import { Intent, IntentLib } from "../libraries/IntentLib.sol";
 /// @dev ERC-20 inputs only, on purpose: the callback proxy charges fees via `pay()`, which draws on this
 ///      contract's native balance. Keeping user funds out of the native balance means fees can never
 ///      eat into escrowed deposits. The native balance is the callback fee budget.
-contract IntentEscrow is IIntentEscrow, AbstractCallback, ReentrancyGuard {
+///      The owner can only withdraw that native fee budget, never escrowed ERC-20 deposits.
+contract IntentEscrow is IIntentEscrow, AbstractCallback, ReentrancyGuard, Ownable {
     using SafeERC20 for IERC20;
     using IntentLib for Intent;
 
@@ -37,12 +39,16 @@ contract IntentEscrow is IIntentEscrow, AbstractCallback, ReentrancyGuard {
 
     mapping(bytes32 => Order) public orders;
 
+    error WithdrawFailed();
+
     /// @param callbackProxy Reactive callback proxy on this chain.
     /// @param reactive The RecoilReactive contract allowed to settle.
     /// @param settlementGrace Seconds after fillDeadline before refunds are allowed.
-    constructor(address callbackProxy, address reactive, uint256 settlementGrace)
+    /// @param owner_ May withdraw the native callback fee budget (never ERC-20 deposits).
+    constructor(address callbackProxy, address reactive, uint256 settlementGrace, address owner_)
         payable
         AbstractCallback(IPayable(payable(callbackProxy)), reactive)
+        Ownable(owner_)
     {
         SETTLEMENT_GRACE = settlementGrace;
     }
@@ -111,6 +117,12 @@ contract IntentEscrow is IIntentEscrow, AbstractCallback, ReentrancyGuard {
     /// @notice Pays any outstanding callback debt from this contract's native balance.
     function coverDebt() external {
         _coverDebt();
+    }
+
+    /// @notice Withdraw unused callback fee budget (native token only).
+    function withdrawFees(address payable to, uint256 amount) external onlyOwner {
+        (bool ok,) = to.call{ value: amount }("");
+        if (!ok) revert WithdrawFailed();
     }
 
     function _reject(bytes32 intentHash, RejectReason reason) private {

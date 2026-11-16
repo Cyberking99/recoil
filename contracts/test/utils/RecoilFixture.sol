@@ -42,7 +42,7 @@ abstract contract RecoilFixture is Test {
 
         settler = new FillSettler();
         reactive = new RecoilReactive(owner);
-        escrow = new IntentEscrow(proxy, address(reactive), GRACE);
+        escrow = new IntentEscrow(proxy, address(reactive), GRACE, owner);
 
         vm.startPrank(owner);
         reactive.addSettler(DEST, address(settler));

@@ -1,0 +1,15 @@
+{
+  "destChainId": 84532,
+  "destSettler": "0xC43c82517BDa7E4Ec29198255c392A406eC541d9",
+  "fillDeadline": 1794830880,
+  "hash": "0x95d6ede842853c3cccef04fd07fde8a81daede3618b94b4e7cf11c42db2a0b1f",
+  "inputAmount": 1000000000000000000,
+  "inputToken": "0xdE8E6bc5F5E8fc2b9Ca62756f56140f33FdA704f",
+  "minOutput": 2500000000,
+  "nonce": 1794829980,
+  "originChainId": 11155111,
+  "originEscrow": "0x58a492f9a9D8D754c574e976754345Bbcc808130",
+  "outputToken": "0xF29FBd3aaED8Eb6CDB1258ea06f33172E3Fca628",
+  "recipient": "0x6e72cC540feC8af809A0ffEE551FD8eA98dD54B0",
+  "user": "0x6e72cC540feC8af809A0ffEE551FD8eA98dD54B0"
+}
