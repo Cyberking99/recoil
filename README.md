@@ -90,7 +90,7 @@ The indexer runs server-side (RPC URLs from `.env` never reach the browser):
 - **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
   intents are flagged as "Callback failed".
 
-Brand: Midnight Signal palette, Plus Jakarta Sans + JetBrains Mono (see `web/brand.md`).
+Design: light "Airy Signal" glass style. See `web/brand.md`.
 
 > The escrow only accepts ERC-20 inputs: Reactive takes callback fees from the escrow's native
 > balance, so user funds are kept out of it. Use WETH for ETH.

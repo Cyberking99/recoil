@@ -126,7 +126,7 @@ class Indexer {
 
   private async tick() {
     this.budget = REQUESTS_PER_TICK;
-    if (this.tokens.size === 0) await this.loadTokens();
+    if (this.tokens.size < 2) await this.loadTokens(); // retried every tick until both tokens resolve
 
     await Promise.all([this.refreshHead("origin"), this.refreshHead("dest"), this.refreshHead("reactive")]);
     if (this.destTailStart === undefined && this.cursors.dest.head > 0n) {
@@ -315,6 +315,9 @@ class Indexer {
     const intents: IntentView[] = [...this.records.values()]
       .filter((r) => r.opened)
       .map((r) => {
+        // Resolve token metadata at read time so a failed early lookup doesn't stick as "?".
+        const opened = r.opened && { ...r.opened, input: this.token(r.opened.input.address), output: this.token(r.opened.output.address) };
+        r = { ...r, opened };
         const settleSeconds = r.filled && r.settled?.kind === "settled" ? r.settled.ts - r.filled.ts : undefined;
         return { ...r, status: statusOf(r, now), settleSeconds };
       })
@@ -332,7 +335,9 @@ class Indexer {
         head: Number(c.head),
         synced: Number(c.next - 1n),
         startBlock: Number(start),
-        progress: span <= 0 ? 1 : Math.min(1, Math.max(0, done / span)),
+        progress: key === "dest" ? (this.destTailStart === undefined ? 0 : 1) : span <= 0 ? 1 : Math.min(1, Math.max(0, done / span)),
+        lag: Math.max(0, Number(c.head - (c.next - 1n))),
+        tailOnly: key === "dest",
         error: c.error,
       };
     };

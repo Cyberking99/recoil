@@ -2,8 +2,12 @@
 
 import { useEffect, useState } from "react";
 
+import { FooterWordmark } from "@/components/site/decor";
+import { Nav } from "@/components/site/nav";
+import { SectionHeading } from "@/components/site/primitives";
+
 import { IntentCard } from "./intent-card";
-import { ChainStrip, HealthPanel, Hero } from "./overview";
+import { Footer, HealthSection, Hero, HowItWorks, LiveStats, NetworkStrip } from "./sections";
 import { DashboardSkeleton, EmptyIntents, ErrorPanel } from "./states";
 import { useDashboardState } from "./use-dashboard-state";
 
@@ -12,53 +16,52 @@ export function Dashboard() {
   const now = useNow(5_000);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-4 py-6">
-        <div className="flex items-center gap-3">
-          <span aria-hidden className="size-7 rounded-md bg-brand-accent" />
-          <div>
-            <p className="text-lg font-semibold tracking-tight">Recoil</p>
-            <p className="text-xs text-muted-foreground">Cross-chain intents, settled by Reactive Network</p>
-          </div>
-        </div>
-        {data && <ChainStrip data={data} />}
-      </header>
+    <>
+      <Nav />
+      <main>
+        <Hero data={data} />
+        <NetworkStrip data={data} />
+        <HowItWorks />
 
-      {error && data && (
-        <p role="status" className="mb-4 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-          Lost connection to the indexer. Showing the last snapshot and retrying.
-        </p>
-      )}
+        <section id="intents" aria-labelledby="intents-title" className="scroll-mt-20 py-24">
+          <div className="mx-auto max-w-6xl space-y-10 px-4 sm:px-6">
+            <SectionHeading
+              id="intents-title"
+              tag="Live"
+              lead="Every intent,"
+              accent="end to end."
+              sub="Opened on Sepolia, filled on Base Sepolia, reacted on Lasna, repaid on Sepolia. Updates every 4 seconds."
+            />
 
-      <main className="space-y-10">
-        {!data && loading && <DashboardSkeleton />}
-        {!data && !loading && error && <ErrorPanel message={error} onRetry={retry} />}
+            {error && data && (
+              <p role="status" className="glass mx-auto max-w-md rounded-full px-4 py-2 text-center text-xs text-muted-foreground">
+                Lost connection to the indexer. Showing the last snapshot and retrying.
+              </p>
+            )}
 
-        {data && (
-          <>
-            <Hero data={data} />
-            <div className="grid gap-6 lg:grid-cols-[1fr_320px] lg:items-start">
-              <section aria-labelledby="intents-title" className="space-y-3">
-                <div className="flex items-baseline justify-between">
-                  <h2 id="intents-title" className="text-xl font-semibold">
-                    Intents
-                  </h2>
-                  <p className="text-xs text-muted-foreground">Newest first · updates every 4s</p>
+            {!data && loading && <DashboardSkeleton />}
+            {!data && !loading && error && <ErrorPanel message={error} onRetry={retry} />}
+
+            {data && (
+              <>
+                <LiveStats data={data} />
+                <div className="space-y-4">
+                  {data.intents.length === 0 ? (
+                    <EmptyIntents indexing={data.chains.some((c) => c.key === "origin" && c.progress < 0.999)} />
+                  ) : (
+                    data.intents.map((i) => <IntentCard key={i.hash} intent={i} now={now} />)
+                  )}
                 </div>
-                {data.intents.length === 0 ? (
-                  <EmptyIntents indexing={data.chains.some((c) => c.key === "origin" && c.progress < 0.999)} />
-                ) : (
-                  data.intents.map((i) => <IntentCard key={i.hash} intent={i} now={now} />)
-                )}
-              </section>
-              <aside className="lg:sticky lg:top-6">
-                <HealthPanel data={data} />
-              </aside>
-            </div>
-          </>
-        )}
+              </>
+            )}
+          </div>
+        </section>
+
+        {data && <HealthSection data={data} />}
+        <FooterWordmark />
       </main>
-    </div>
+      <Footer data={data} />
+    </>
   );
 }
 

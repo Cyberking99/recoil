@@ -12,8 +12,8 @@ export const STATUS_META: Record<IntentStatus, { label: string; tone: "live" | "
 };
 
 export const TONE_CLASS: Record<(typeof STATUS_META)[IntentStatus]["tone"], string> = {
-  live: "border-primary/40 bg-primary/10 text-foreground",
+  live: "border-primary/30 bg-accent text-foreground",
   done: "border-transparent bg-primary text-primary-foreground",
-  quiet: "border-border bg-secondary text-secondary-foreground",
+  quiet: "border-border bg-card text-muted-foreground",
   danger: "border-transparent bg-destructive text-destructive-foreground",
 };

@@ -67,15 +67,15 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
   const amountOut = intent.filled?.amountOut ?? o.minOutput;
 
   return (
-    <article className="rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-5">
+    <article className="glass rounded-3xl p-5 text-card-foreground sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <p className="flex flex-wrap items-center gap-x-2 text-base font-medium">
-            <span className="font-mono tabular-nums">
+          <p className="flex flex-wrap items-center gap-x-2 text-2xl font-medium tracking-[-0.04em]">
+            <span className="tabular-nums">
               {formatAmount(o.inputAmount, o.input.decimals)} {o.input.symbol}
             </span>
             <ArrowRight className="size-4 text-muted-foreground" aria-label="to" />
-            <span className="font-mono tabular-nums">
+            <span className="tabular-nums">
               {formatAmount(amountOut, o.output.decimals, 2)} {o.output.symbol}
             </span>
           </p>
@@ -95,7 +95,7 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
         <div className="flex items-center gap-3">
           {intent.settleSeconds !== undefined && (
             <p className="text-right">
-              <span className="block font-mono text-lg font-semibold tabular-nums text-primary">
+              <span className="text-display block text-[2.25rem] tabular-nums text-brand-bright">
                 {formatDuration(intent.settleSeconds)}
               </span>
               <span className="block text-xs text-muted-foreground">fill → repaid</span>
@@ -112,7 +112,7 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
         </div>
       </header>
 
-      <ol className="mt-5 grid gap-3 sm:grid-cols-4 sm:gap-2" aria-label="Settlement timeline">
+      <ol className="mt-6 grid gap-3 rounded-2xl border border-border/70 bg-card/60 p-4 sm:grid-cols-4 sm:gap-2" aria-label="Settlement timeline">
         {steps.map((s, idx) => (
           <li key={s.label} className="relative flex gap-3 sm:flex-col sm:gap-2">
             {/* connector line (desktop) */}
@@ -143,7 +143,7 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
               ) : (
                 <p className="mt-1 text-xs text-muted-foreground">{s.state === "current" ? "in progress" : "—"}</p>
               )}
-              {s.note && <p className="text-xs text-destructive-foreground/90">{s.note}</p>}
+              {s.note && <p className="text-xs font-medium text-destructive">{s.note}</p>}
             </div>
           </li>
         ))}

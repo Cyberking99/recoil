@@ -52,8 +52,12 @@ export interface ChainSync {
   head: number;
   synced: number;
   startBlock: number;
-  /** 0..1 history indexed */
+  /** 0..1 history indexed (1 for live-tail chains once started) */
   progress: number;
+  /** blocks between head and the last indexed block */
+  lag: number;
+  /** true for chains we only tail (Base Sepolia): show lag, not history progress */
+  tailOnly: boolean;
   error?: string;
 }
 
