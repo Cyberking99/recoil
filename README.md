@@ -34,6 +34,33 @@ recoil/
 3. **RecoilReactive** (Reactive Network) reacts to `Filled` and requests a callback to the origin chain.
 4. **IntentEscrow.settle()** verifies the callback and releases funds to the solver.
 
+## Development
+
+```bash
+cd contracts
+forge build
+forge test
+```
+
+## Deploy (testnets)
+
+1. `cp .env.example .env` and fill in `PRIVATE_KEY` + RPC URLs.
+2. Fund the deployer: Sepolia ETH, Base Sepolia ETH, and lREACT (send Sepolia ETH to the
+   Reactive faucet — command in `.env.example`).
+3. Deploy everything in dependency order:
+   ```bash
+   cd contracts && ./script/deploy.sh
+   ```
+   FillSettler (Base Sepolia) → RecoilReactive (Lasna) → IntentEscrow (Sepolia) → `setEscrow` (Lasna).
+   Addresses are written to `shared/deployments/<chainId>.json`.
+4. Run one intent end to end and wait for Reactive to settle it:
+   ```bash
+   ./script/demo.sh
+   ```
+
+> The escrow only accepts ERC-20 inputs: Reactive takes callback fees from the escrow's native
+> balance, so user funds are kept out of it. Use WETH for ETH.
+
 ## Networks (testnet)
 
 | Role        | Chain            | Chain ID |
