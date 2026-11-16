@@ -22,7 +22,7 @@ export function EmptyIntents({ indexing }: { indexing: boolean }) {
   if (indexing) {
     return (
       <div className="glass rounded-3xl p-8 text-center">
-        <p className="text-sm font-medium">Indexing Sepolia history…</p>
+        <p className="text-sm font-medium">Indexing route history…</p>
         <p className="mt-1 text-sm text-muted-foreground">Intents appear here as their blocks are scanned.</p>
       </div>
     );
@@ -34,12 +34,12 @@ export function EmptyIntents({ indexing }: { indexing: boolean }) {
         <p className="text-sm font-medium">No intents yet</p>
       </div>
       <p className="mt-1 text-sm text-muted-foreground">
-        Start the solver, then open an intent on Sepolia. It shows up here within a few seconds.
+        Start the solver, then open an intent on Unichain Sepolia or Base Sepolia. It shows up here within seconds.
       </p>
       <pre className="mt-4 overflow-x-auto rounded-2xl border border-border bg-card p-4 font-mono text-xs leading-6">
         <code>
-          {`cd solver && pnpm start                         # terminal 1
-cd contracts && OPEN_ONLY=1 ./script/demo.sh     # terminal 2`}
+          {`cd solver && pnpm start                                        # terminal 1
+cd contracts && ORIGIN=unichain OPEN_ONLY=1 ./script/demo.sh    # terminal 2`}
         </code>
       </pre>
     </div>

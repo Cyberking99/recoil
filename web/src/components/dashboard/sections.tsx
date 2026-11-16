@@ -4,7 +4,7 @@ import { HeroDecor } from "@/components/site/decor";
 import { Wordmark } from "@/components/site/nav";
 import { SectionHeading, Tag } from "@/components/site/primitives";
 import { formatAmount, formatDuration, formatNative, shortHash } from "@/lib/format";
-import type { DashboardState } from "@/lib/types";
+import type { DashboardState, LatencyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const focusRing = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none";
@@ -19,20 +19,21 @@ export function Hero({ data }: { data?: DashboardState }) {
     <section id="top" aria-labelledby="hero-title" className="relative isolate overflow-hidden">
       <HeroDecor />
       <div className="mx-auto flex max-w-6xl flex-col items-center px-4 pt-20 pb-24 text-center sm:px-6 sm:pt-28">
-        <Tag>Live on testnet · Reactive Omni</Tag>
+        <Tag>Live on Unichain Sepolia ⇄ Base Sepolia · Reactive Omni</Tag>
         <h1 id="hero-title" className="text-display mt-6 text-[2.75rem] sm:text-[4rem]">
           Cross-chain intents,
           <br />
           <span className="text-brand-bright">settled on reflex.</span>
         </h1>
         <p className="text-lead mt-6 max-w-xl text-muted-foreground">
-          Solvers fill on Base Sepolia. A Reactive contract repays them on Sepolia. No relayer. No oracle.
+          A solver fills on one chain. A Reactive contract repays them on the other within seconds. No relayer. No
+          oracle.
         </p>
 
         {/* Latest settlement card */}
         <div className="glass mt-12 w-full max-w-md rounded-3xl p-3 text-left">
           <div className="rounded-2xl border border-border/70 bg-card/70 p-4">
-            <p className="text-base text-muted-foreground">User locks · Sepolia</p>
+            <p className="text-base text-muted-foreground">User locks · {latest?.origin.name ?? "origin chain"}</p>
             <p className="mt-1 flex items-baseline justify-between gap-3">
               <span className="text-[2rem] tracking-[-0.03em] tabular-nums">
                 {o ? formatAmount(o.inputAmount, o.input.decimals) : "—"}
@@ -48,10 +49,10 @@ export function Hero({ data }: { data?: DashboardState }) {
             </span>
           </div>
           <div className="rounded-2xl border border-border/70 bg-card/70 p-4">
-            <p className="text-base text-muted-foreground">Recipient gets · Base Sepolia</p>
+            <p className="text-base text-muted-foreground">Recipient gets · {latest?.dest?.name ?? "destination chain"}</p>
             <p className="mt-1 flex items-baseline justify-between gap-3">
               <span className="text-[2rem] tracking-[-0.03em] tabular-nums">
-                {latest?.filled ? formatAmount(latest.filled.amountOut, o!.output.decimals, 2) : "—"}
+                {latest?.filled && o ? formatAmount(latest.filled.amountOut, o.output.decimals, 2) : "—"}
               </span>
               <span className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-sm font-medium">
                 {o?.output.symbol ?? "tUSDC"}
@@ -65,8 +66,8 @@ export function Hero({ data }: { data?: DashboardState }) {
               focusRing,
             )}
           >
-            {latest?.settleSeconds !== undefined
-              ? `Solver repaid in ${formatDuration(latest.settleSeconds)}`
+            {latest?.latency.fillToRepay !== undefined
+              ? `Solver repaid in ${formatDuration(latest.latency.fillToRepay)}`
               : data
                 ? "See live intents"
                 : "Loading latest settlement…"}
@@ -86,8 +87,7 @@ export function NetworkStrip({ data }: { data?: DashboardState }) {
       <ul className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-12 gap-y-3 px-4 py-6 sm:justify-between sm:px-6">
         {(data?.chains ?? []).map((c) => {
           const syncing = c.progress < 0.999;
-          // Live-tail chains can't be "indexing x%": show how far behind head we are instead.
-          const behind = c.lag > (c.tailOnly ? 50 : 20);
+          const behind = !syncing && c.lag > 30;
           return (
             <li key={c.key} className="flex items-center gap-3" title={c.error}>
               <span
@@ -109,7 +109,9 @@ export function NetworkStrip({ data }: { data?: DashboardState }) {
             </li>
           );
         })}
-        {!data && <li className="text-sm text-muted-foreground">Connecting to Sepolia, Base Sepolia and Reactive Lasna…</li>}
+        {!data && (
+          <li className="text-sm text-muted-foreground">Connecting to Unichain Sepolia, Base Sepolia and Reactive Lasna…</li>
+        )}
       </ul>
     </section>
   );
@@ -118,10 +120,10 @@ export function NetworkStrip({ data }: { data?: DashboardState }) {
 // ------------------------------------------------------------------ how it works
 
 const STEPS = [
-  { n: "01.", title: "Open", chain: "Sepolia", body: "The user locks tokens in IntentEscrow and states the minimum they'll accept on the destination chain.", Icon: Lock },
-  { n: "02.", title: "Fill", chain: "Base Sepolia", body: "Any solver delivers the output to the recipient through FillSettler. One fill per intent, before the deadline.", Icon: Zap },
-  { n: "03.", title: "React", chain: "Reactive Lasna", body: "RecoilReactive sees the Filled event and requests a settle() callback. No relayer, no oracle, no bot.", Icon: Radar },
-  { n: "04.", title: "Repay", chain: "Sepolia", body: "The escrow verifies the callback came from the Reactive proxy and our contract, then repays the solver.", Icon: FileCheck2 },
+  { n: "01.", title: "Open", chain: "Origin chain", body: "The user locks tokens in IntentEscrow on Unichain or Base and states the minimum they'll accept on the other chain.", Icon: Lock },
+  { n: "02.", title: "Fill", chain: "Destination chain", body: "Any solver delivers the output to the recipient through FillSettler. One fill per intent, before a timestamp deadline.", Icon: Zap },
+  { n: "03.", title: "React", chain: "Reactive Lasna", body: "RecoilReactive sees the Filled event on ~1s blocks and requests a settle() callback. No relayer, no oracle, no bot.", Icon: Radar },
+  { n: "04.", title: "Repay", chain: "Origin chain", body: "The escrow verifies the callback came from the Reactive proxy and our contract, then repays the solver.", Icon: FileCheck2 },
 ];
 
 export function HowItWorks() {
@@ -134,7 +136,7 @@ export function HowItWorks() {
           tag="How it works"
           lead="Four steps."
           accent="Zero relayers."
-          sub="Settlement is an on-chain reaction, not an off-chain promise."
+          sub="Settlement is an on-chain reaction, not an off-chain promise. It runs both ways between Unichain Sepolia and Base Sepolia."
         />
         <ol className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {STEPS.map(({ n, title, chain, body, Icon }) => (
@@ -157,6 +159,98 @@ export function HowItWorks() {
   );
 }
 
+// ------------------------------------------------------------------ latency
+
+const fmt = (s?: number) => (s === undefined ? "—" : formatDuration(s));
+
+function HopBar({ label, detail, stat, scale }: { label: string; detail: string; stat: LatencyStat; scale: number }) {
+  const pct = (v?: number) => (v === undefined || scale === 0 ? 0 : Math.max(2, (v / scale) * 100));
+  return (
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-4">
+        <p className="font-medium tracking-[-0.02em]">
+          {label} <span className="text-sm font-normal text-muted-foreground">· {detail}</span>
+        </p>
+        <p className="font-mono text-sm whitespace-nowrap tabular-nums">
+          <span className="text-foreground">{fmt(stat.p50)}</span>
+          <span className="text-muted-foreground"> median · {fmt(stat.p90)} p90</span>
+        </p>
+      </div>
+      <div className="relative h-3 overflow-hidden rounded-full bg-secondary" role="presentation">
+        <span className="absolute inset-y-0 left-0 rounded-full bg-primary/25" style={{ width: `${pct(stat.p90)}%` }} />
+        <span className="absolute inset-y-0 left-0 rounded-full bg-brand-accent" style={{ width: `${pct(stat.p50)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function LatencySection({ data }: { data: DashboardState }) {
+  const l = data.latency;
+  const scale = Math.max(l.openToFill.p90 ?? 0, l.fillToReact.p90 ?? 0, l.reactToRepay.p90 ?? 0, 1);
+
+  return (
+    <section id="latency" aria-labelledby="latency-title" className="scroll-mt-20 border-t border-border/70 py-24">
+      <div className="mx-auto max-w-6xl space-y-12 px-4 sm:px-6">
+        <SectionHeading
+          id="latency-title"
+          tag="Latency"
+          lead="Every second,"
+          accent="accounted for."
+          sub="Measured across the full loop on every settled intent, from block timestamps on each chain (1-second resolution)."
+        />
+
+        {l.fillToRepay.n === 0 ? (
+          <div className="glass mx-auto max-w-xl rounded-3xl p-8 text-center">
+            <p className="font-medium">No settled intents yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">Latency appears after the first full loop: fill, reaction, repayment.</p>
+          </div>
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
+            <div className="glass flex flex-col justify-between rounded-3xl p-8">
+              <div>
+                <p className="font-mono text-xs text-muted-foreground uppercase">Full Reactive loop · median</p>
+                <p className="text-display mt-3 text-[5rem] leading-none tabular-nums">
+                  <span className="bg-brand-accent bg-clip-text text-transparent">{fmt(l.fillToRepay.p50)}</span>
+                </p>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  From the fill event on the destination chain to the solver&apos;s repayment on the origin chain.
+                </p>
+              </div>
+              <dl className="mt-8 grid grid-cols-3 gap-4 border-t border-border/70 pt-6">
+                <div>
+                  <dt className="font-mono text-xs text-muted-foreground uppercase">p90</dt>
+                  <dd className="mt-1 text-2xl tabular-nums">{fmt(l.fillToRepay.p90)}</dd>
+                </div>
+                <div>
+                  <dt className="font-mono text-xs text-muted-foreground uppercase">Fastest</dt>
+                  <dd className="mt-1 text-2xl tabular-nums">{fmt(l.fillToRepay.min)}</dd>
+                </div>
+                <div>
+                  <dt className="font-mono text-xs text-muted-foreground uppercase">Samples</dt>
+                  <dd className="mt-1 text-2xl tabular-nums">{l.fillToRepay.n}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="glass space-y-7 rounded-3xl p-8">
+              <p className="font-mono text-xs text-muted-foreground uppercase">Per hop</p>
+              <HopBar label="Fill → Reaction" detail="destination chain → Lasna" stat={l.fillToReact} scale={scale} />
+              <HopBar label="Reaction → Repaid" detail="Lasna → origin chain callback" stat={l.reactToRepay} scale={scale} />
+              <HopBar label="Open → Fill" detail="solver response time" stat={l.openToFill} scale={scale} />
+              <p className="border-t border-border/70 pt-5 text-sm leading-6 text-muted-foreground">
+                <span className="font-medium text-foreground">Why Omni:</span> the reaction hop runs on Reactive&apos;s
+                ~1s blocks with instant finality. On the previous ~7s-block network, a reaction alone could wait up to 7
+                seconds for the next block. A solver whose capital comes back in seconds can quote tighter and re-fill
+                sooner.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // ------------------------------------------------------------------ live stats
 
 function Stat({ label, value, highlight }: { label: string; value: string | number; highlight?: boolean }) {
@@ -173,11 +267,7 @@ export function LiveStats({ data }: { data: DashboardState }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
       <div className="col-span-2 md:col-span-1">
-        <Stat
-          label="Median settle"
-          value={s.medianSettleSec !== undefined ? formatDuration(s.medianSettleSec) : "—"}
-          highlight
-        />
+        <Stat label="Median loop" value={fmt(data.latency.fillToRepay.p50)} highlight />
       </div>
       <Stat label="Intents" value={s.total} />
       <Stat label="Settled" value={s.settled} />
@@ -224,24 +314,24 @@ function ContractLink({ name, chain, address, url }: { name: string; chain: stri
 export function HealthSection({ data }: { data: DashboardState }) {
   const h = data.health;
   const reactiveDebt = h ? BigInt(h.reactiveDebt) > 0n : false;
-  const escrowDebt = h ? BigInt(h.escrowDebt) > 0n : false;
+  const escrowDebt = h ? h.escrows.some((e) => BigInt(e.debt) > 0n) : false;
 
   return (
     <section id="health" aria-labelledby="health-title" className="scroll-mt-20 border-t border-border/70 bg-secondary/40 py-24">
-      <div className="mx-auto grid max-w-6xl gap-12 px-4 sm:px-6 lg:grid-cols-2 lg:items-center">
+      <div className="mx-auto grid max-w-6xl gap-12 px-4 sm:px-6 lg:grid-cols-2 lg:items-start">
         <div className="space-y-8">
           <SectionHeading
             id="health-title"
             tag="Health"
             lead="Funded, subscribed,"
             accent="watching."
-            sub="Both sides pay their own way: the reactive contract in lREACT for each reaction, the escrow in Sepolia ETH for each callback. Debt pauses delivery, so it's tracked here."
+            sub="Both sides pay their own way: the reactive contract in lREACT for each reaction, each escrow in native ETH for each callback. Debt pauses delivery, so it's tracked here."
             align="left"
           />
-          <div className="grid gap-3">
-            <ContractLink name="IntentEscrow" chain="Sepolia" {...data.contracts.escrow} />
-            <ContractLink name="FillSettler" chain="Base Sepolia" {...data.contracts.settler} />
-            <ContractLink name="RecoilReactive" chain="Reactive Lasna" {...data.contracts.reactive} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.contracts.map((c) => (
+              <ContractLink key={`${c.chain}:${c.address}`} {...c} />
+            ))}
           </div>
         </div>
 
@@ -271,12 +361,21 @@ export function HealthSection({ data }: { data: DashboardState }) {
               <dl className="mt-3 divide-y divide-border/70">
                 <HealthRow label="Reactive balance" value={`${formatNative(h.reactiveBalance)} lREACT`} />
                 <HealthRow label="Reactive debt" value={reactiveDebt ? `${formatNative(h.reactiveDebt, 6)} lREACT` : "none"} alert={reactiveDebt} />
-                <HealthRow label="Escrow fee budget" value={`${formatNative(h.escrowBalance, 6)} ETH`} />
-                <HealthRow label="Escrow debt" value={escrowDebt ? `${formatNative(h.escrowDebt, 6)} ETH` : "none"} alert={escrowDebt} />
+                {h.escrows.map((e) => {
+                  const debt = BigInt(e.debt) > 0n;
+                  return (
+                    <HealthRow
+                      key={e.chain.id}
+                      label={`Escrow fee budget · ${e.chain.short}`}
+                      value={debt ? `in debt ${formatNative(e.debt, 6)} ETH` : `${formatNative(e.balance, 6)} ETH`}
+                      alert={debt}
+                    />
+                  );
+                })}
                 <HealthRow label="Callback gas limit" value={Number(h.callbackGasLimit).toLocaleString("en-US")} />
               </dl>
             ) : (
-              <p className="mt-3 text-sm text-muted-foreground">Reading balances from Lasna and Sepolia…</p>
+              <p className="mt-3 text-sm text-muted-foreground">Reading balances from Lasna, Unichain and Base…</p>
             )}
           </div>
         </div>
@@ -302,6 +401,7 @@ export function Footer({ data }: { data?: DashboardState }) {
           <p className={head}>Sections</p>
           <ul className="space-y-2">
             <li><a className={link} href="#how">How it works</a></li>
+            <li><a className={link} href="#latency">Latency</a></li>
             <li><a className={link} href="#intents">Live intents</a></li>
             <li><a className={link} href="#health">Health</a></li>
           </ul>
@@ -310,9 +410,13 @@ export function Footer({ data }: { data?: DashboardState }) {
           <p className={head}>Contracts</p>
           {data ? (
             <ul className="space-y-2">
-              <li><a className={link} href={data.contracts.escrow.url} target="_blank" rel="noreferrer">IntentEscrow</a></li>
-              <li><a className={link} href={data.contracts.settler.url} target="_blank" rel="noreferrer">FillSettler</a></li>
-              <li><a className={link} href={data.contracts.reactive.url} target="_blank" rel="noreferrer">RecoilReactive</a></li>
+              {data.contracts.map((c) => (
+                <li key={`${c.chain}:${c.address}`}>
+                  <a className={link} href={c.url} target="_blank" rel="noreferrer">
+                    {c.name} <span className="text-muted-foreground">· {c.chain}</span>
+                  </a>
+                </li>
+              ))}
             </ul>
           ) : (
             <p className="text-muted-foreground">Loading…</p>
@@ -322,7 +426,7 @@ export function Footer({ data }: { data?: DashboardState }) {
           <p className={head}>Built on</p>
           <ul className="space-y-2">
             <li><a className={link} href="https://dev.reactive.network" target="_blank" rel="noreferrer">Reactive Network</a></li>
-            <li><a className={link} href="https://sepolia.etherscan.io" target="_blank" rel="noreferrer">Ethereum Sepolia</a></li>
+            <li><a className={link} href="https://sepolia.uniscan.xyz" target="_blank" rel="noreferrer">Unichain Sepolia</a></li>
             <li><a className={link} href="https://sepolia.basescan.org" target="_blank" rel="noreferrer">Base Sepolia</a></li>
           </ul>
         </div>

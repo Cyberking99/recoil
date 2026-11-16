@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Address, Hex } from "viem";
+import type { Address, Chain, Hex } from "viem";
+import { baseSepolia, unichainSepolia } from "viem/chains";
 
 const root = (p: string) => fileURLToPath(new URL(`../../${p}`, import.meta.url)); // recoil/<p>
 
@@ -13,26 +14,82 @@ function required(name: string): string {
   return v;
 }
 
-function deployment(chainId: number): Record<string, Address> {
-  return JSON.parse(readFileSync(root(`shared/deployments/${chainId}.json`), "utf8"));
+export interface RouteChain {
+  id: number;
+  name: string;
+  chain: Chain;
+  /** RPC for reads and transactions */
+  rpc: string;
+  /** RPC for eth_getLogs scans (often a different provider with a wider block-range limit) */
+  logsRpc: string;
+  /** max eth_getLogs span on logsRpc */
+  logChunk: bigint;
+  escrow?: Address;
+  settler?: Address;
+  weth?: Address; // intent input token
+  usdc?: Address; // intent output token
 }
 
-export const ORIGIN_CHAIN_ID = 11155111; // Sepolia
-export const DEST_CHAIN_ID = 84532; // Base Sepolia
+function deployment(chainId: number): Record<string, string> {
+  const p = root(`shared/deployments/${chainId}.json`);
+  return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : {};
+}
 
-const origin = deployment(ORIGIN_CHAIN_ID);
-const dest = deployment(DEST_CHAIN_ID);
+function routeChain(chain: Chain, rpc: string, logsRpc: string, logChunk: bigint): RouteChain {
+  const d = deployment(chain.id);
+  return {
+    id: chain.id,
+    name: chain.name,
+    chain,
+    rpc,
+    logsRpc,
+    logChunk,
+    escrow: d.IntentEscrow as Address | undefined,
+    settler: d.FillSettler as Address | undefined,
+    weth: d.TestWETH as Address | undefined,
+    usdc: d.TestUSDC as Address | undefined,
+  };
+}
+
+const unichainRpc = process.env.UNICHAIN_SEPOLIA_RPC_URL ?? "https://sepolia.unichain.org";
+
+/** The track routes: Unichain Sepolia <-> Base Sepolia. */
+export const CHAINS: RouteChain[] = [
+  routeChain(
+    unichainSepolia,
+    unichainRpc,
+    process.env.UNICHAIN_SEPOLIA_LOGS_RPC_URL ?? unichainRpc,
+    BigInt(process.env.UNICHAIN_SEPOLIA_LOG_CHUNK ?? 1000),
+  ),
+  routeChain(
+    baseSepolia,
+    required("BASE_SEPOLIA_RPC_URL"),
+    process.env.BASE_SEPOLIA_LOGS_RPC_URL ?? "https://sepolia.base.org",
+    BigInt(process.env.BASE_SEPOLIA_LOG_CHUNK ?? 100),
+  ),
+];
+
+export const chainById = (id: number | bigint) => CHAINS.find((c) => c.id === Number(id));
+
+/**
+ * What this solver will fill: origin input token -> destination output token, keyed by
+ * `${originChainId}:${inputToken}` (lowercase). Every origin with an escrow pairs with every other chain's settler.
+ */
+export function buildPairs(): Record<string, { destChainId: number; outputToken: Address }> {
+  const pairs: Record<string, { destChainId: number; outputToken: Address }> = {};
+  for (const o of CHAINS) {
+    if (!o.escrow || !o.weth) continue;
+    for (const d of CHAINS) {
+      if (d.id === o.id || !d.settler || !d.usdc) continue;
+      pairs[`${o.id}:${o.weth.toLowerCase()}`] = { destChainId: d.id, outputToken: d.usdc };
+    }
+  }
+  return pairs;
+}
 
 export const config = {
-  originRpc: required("SEPOLIA_RPC_URL"),
-  destRpc: required("BASE_SEPOLIA_RPC_URL"),
   solverKey: (process.env.SOLVER_PRIVATE_KEY ?? required("PRIVATE_KEY")) as Hex,
   repayTo: process.env.SOLVER_REPAY_TO as Address | undefined,
-
-  escrow: origin.IntentEscrow,
-  settler: dest.FillSettler,
-  /** origin input token => destination output token the solver is willing to provide */
-  pairs: { [origin.TestWETH.toLowerCase()]: dest.TestUSDC } as Record<string, Address>,
 
   /** output units per 1 input unit (human units), e.g. 2600 tUSDC per tWETH */
   price: Number(process.env.SOLVER_PRICE ?? 2600),
@@ -43,10 +100,9 @@ export const config = {
   /** mint test tokens when the solver's balance is short (testnet TestToken only) */
   demoMint: (process.env.SOLVER_DEMO_MINT ?? "true") === "true",
 
-  pollMs: Number(process.env.SOLVER_POLL_MS ?? 6000),
-  /** eth_getLogs block span per request (free-tier RPCs often cap at 10) */
-  logChunk: BigInt(process.env.SOLVER_LOG_CHUNK ?? 10),
-  /** on boot, scan this many blocks back for intents opened while the solver was down */
-  lookback: BigInt(process.env.SOLVER_LOOKBACK ?? 30),
+  /** poll interval; Unichain makes 1s blocks and Base 200ms ones, so poll often */
+  pollMs: Number(process.env.SOLVER_POLL_MS ?? 1000),
+  /** on boot, scan this many seconds back for intents opened while the solver was down */
+  lookbackSec: Number(process.env.SOLVER_LOOKBACK_SEC ?? 120),
   settleTimeoutMs: Number(process.env.SOLVER_SETTLE_TIMEOUT_MS ?? 5 * 60_000),
 };

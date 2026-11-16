@@ -18,20 +18,22 @@ interface TimelineStep {
 
 function buildSteps(i: IntentView): TimelineStep[] {
   const live = ["open", "filled", "reacted"].includes(i.status);
+  const origin = i.origin.name;
+  const dest = i.dest?.name ?? "Destination";
   const raw: Omit<TimelineStep, "state">[] = [
-    { label: "Opened", chain: "Sepolia", step: i.opened },
-    { label: "Filled", chain: "Base Sepolia", step: i.filled },
+    { label: "Opened", chain: origin, step: i.opened },
+    { label: "Filled", chain: dest, step: i.filled },
     { label: "Reacted", chain: "Reactive Lasna", step: i.reacted },
   ];
 
   let final: Omit<TimelineStep, "state"> & { failed?: boolean };
-  if (i.settled?.kind === "settled") final = { label: "Repaid", chain: "Sepolia", step: i.settled };
+  if (i.settled?.kind === "settled") final = { label: "Repaid", chain: origin, step: i.settled };
   else if (i.settled?.kind === "rejected")
-    final = { label: "Rejected", chain: "Sepolia", step: i.settled, note: i.settled.reason, failed: true };
-  else if (i.settled?.kind === "refunded") final = { label: "Refunded", chain: "Sepolia", step: i.settled };
+    final = { label: "Rejected", chain: origin, step: i.settled, note: i.settled.reason, failed: true };
+  else if (i.settled?.kind === "refunded") final = { label: "Refunded", chain: origin, step: i.settled };
   else if (i.callbackFailed)
-    final = { label: "Callback failed", chain: "Sepolia", step: i.callbackFailed, note: "settle() reverted", failed: true };
-  else final = { label: "Repaid", chain: "Sepolia" };
+    final = { label: "Callback failed", chain: origin, step: i.callbackFailed, note: "settle() reverted", failed: true };
+  else final = { label: "Repaid", chain: origin };
 
   const all = [...raw, final];
   const firstMissing = all.findIndex((s) => !s.step);
@@ -80,6 +82,10 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
             </span>
           </p>
           <p className="text-xs text-muted-foreground">
+            <span className="font-medium text-foreground/80">
+              {intent.origin.short} → {intent.dest?.short ?? "?"}
+            </span>
+            <span aria-hidden> · </span>
             <a
               href={o.url}
               target="_blank"
@@ -93,10 +99,10 @@ export function IntentCard({ intent, now }: { intent: IntentView; now?: number }
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {intent.settleSeconds !== undefined && (
+          {intent.latency.fillToRepay !== undefined && (
             <p className="text-right">
               <span className="text-display block text-[2.25rem] tabular-nums text-brand-bright">
-                {formatDuration(intent.settleSeconds)}
+                {formatDuration(intent.latency.fillToRepay)}
               </span>
               <span className="block text-xs text-muted-foreground">fill → repaid</span>
             </p>

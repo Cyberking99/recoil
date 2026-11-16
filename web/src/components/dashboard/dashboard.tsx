@@ -7,7 +7,7 @@ import { Nav } from "@/components/site/nav";
 import { SectionHeading } from "@/components/site/primitives";
 
 import { IntentCard } from "./intent-card";
-import { Footer, HealthSection, Hero, HowItWorks, LiveStats, NetworkStrip } from "./sections";
+import { Footer, HealthSection, Hero, HowItWorks, LatencySection, LiveStats, NetworkStrip } from "./sections";
 import { DashboardSkeleton, EmptyIntents, ErrorPanel } from "./states";
 import { useDashboardState } from "./use-dashboard-state";
 
@@ -22,6 +22,7 @@ export function Dashboard() {
         <Hero data={data} />
         <NetworkStrip data={data} />
         <HowItWorks />
+        {data && <LatencySection data={data} />}
 
         <section id="intents" aria-labelledby="intents-title" className="scroll-mt-20 py-24">
           <div className="mx-auto max-w-6xl space-y-10 px-4 sm:px-6">
@@ -30,7 +31,7 @@ export function Dashboard() {
               tag="Live"
               lead="Every intent,"
               accent="end to end."
-              sub="Opened on Sepolia, filled on Base Sepolia, reacted on Lasna, repaid on Sepolia. Updates every 4 seconds."
+              sub="Opened on one chain, filled on the other, reacted on Lasna, repaid where it started. Updates every 2 seconds."
             />
 
             {error && data && (

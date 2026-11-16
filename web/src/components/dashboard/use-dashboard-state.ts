@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DashboardState } from "@/lib/types";
 
-const POLL_MS = 4_000;
+const POLL_MS = 2_000;
 
 export function useDashboardState() {
   const [data, setData] = useState<DashboardState>();

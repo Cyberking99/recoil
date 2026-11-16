@@ -10,6 +10,7 @@ export function Wordmark({ className }: { className?: string }) {
 
 const LINKS = [
   { href: "#how", label: "How it works" },
+  { href: "#latency", label: "Latency" },
   { href: "#intents", label: "Live intents" },
   { href: "#health", label: "Health" },
 ];

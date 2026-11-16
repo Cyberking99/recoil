@@ -1,8 +1,9 @@
 # Recoil
 
 Cross-chain intents where solver repayment is settled by a Reactive contract — no relayer, no optimistic oracle.
+Two-way between **Unichain Sepolia** and **Base Sepolia**, settled by one reactive contract on **Reactive Lasna**.
 
-Built for the Reactive Omni Buildathon.
+Built for the Reactive Omni Buildathon (track: *Every Second Counts*).
 
 ## Structure
 
@@ -13,26 +14,28 @@ recoil/
 │   │   ├── origin/            # IntentEscrow — locks user funds, settle() / refund()
 │   │   ├── destination/       # FillSettler — solvers fill here, emits Filled
 │   │   ├── reactive/          # RecoilReactive — subscribes to Filled, calls back settle()
-│   │   ├── interfaces/        # ERC-7683 + internal interfaces
+│   │   ├── interfaces/        # internal interfaces
 │   │   └── libraries/         # Intent struct, hashing
 │   ├── test/
 │   │   ├── unit/
 │   │   └── integration/       # full open → fill → react → settle flow
-│   └── script/                # deploy scripts per chain
-├── solver/                    # TypeScript (viem) solver bot
-│   └── src/
+│   └── script/                # DeployChain / DeployReactive / ConfigureReactive + demo
+├── solver/                    # TypeScript (viem) solver bot, both directions
 ├── shared/                    # used by solver + web
 │   ├── abis/                  # exported contract ABIs
-│   └── deployments/           # addresses per chain (JSON)
-└── web/                       # Next.js app + cross-chain settlement dashboard
+│   └── deployments/           # addresses + start blocks per chain (JSON)
+└── web/                       # Next.js dashboard: live timelines, per-hop latency, health
 ```
 
 ## Flow
 
 1. User calls `open(intent)` on **IntentEscrow** (origin chain) — funds locked.
-2. Solver calls `fill(intent, repayTo)` on **FillSettler** (destination chain) — emits `Filled`.
+2. Solver calls `fill(intent, repayTo, amountOut)` on **FillSettler** (destination chain) — emits `Filled`.
 3. **RecoilReactive** (Reactive Network) reacts to `Filled` and requests a callback to the origin chain.
 4. **IntentEscrow.settle()** verifies the callback and releases funds to the solver.
+
+Every chain hosts both an escrow and a settler, so intents run Unichain → Base and Base → Unichain.
+Deadlines use timestamps, not block counts (Base Sepolia makes 200ms blocks).
 
 ## Development
 
@@ -44,49 +47,51 @@ forge test
 
 ## Deploy (testnets)
 
-1. `cp .env.example .env` and fill in `PRIVATE_KEY` + RPC URLs.
-2. Fund the deployer: Sepolia ETH, Base Sepolia ETH, and lREACT (send Sepolia ETH to the
-   Reactive faucet — command in `.env.example`).
-3. Deploy everything in dependency order:
+1. `cp .env.example .env` and fill in `PRIVATE_KEY` + RPC URLs (`./scripts/new-wallets.sh` creates test wallets).
+2. Fund the deployer with Unichain Sepolia ETH, Base Sepolia ETH and lREACT (Reactive faucet command in `.env.example`).
+3. Deploy / extend the routes (idempotent: existing contracts are reused):
    ```bash
-   cd contracts && ./script/deploy.sh
+   cd contracts && ./script/deploy.sh                 # CHAINS="base unichain" by default
+   DEPLOY_REACTIVE=1 ./script/deploy.sh               # fresh setup: also deploy RecoilReactive
    ```
-   FillSettler (Base Sepolia) → RecoilReactive (Lasna) → IntentEscrow (Sepolia) → `setEscrow` (Lasna).
-   Addresses are written to `shared/deployments/<chainId>.json`.
+   `DeployChain` (each route chain: escrow, settler, test tokens) → `ConfigureReactive` (Lasna: subscribe
+   settlers, allow escrows). Addresses land in `shared/deployments/<chainId>.json`.
 4. Run one intent end to end and wait for Reactive to settle it:
    ```bash
-   ./script/demo.sh
+   ORIGIN=unichain ./script/demo.sh                   # or ORIGIN=base for the reverse route
    ```
 
 ## Solver bot
 
-Watches `IntentOpened` on Sepolia, checks the intent (escrow, settler, pair, deadline, price),
-fills on Base Sepolia, then tracks the Reactive settlement back on Sepolia.
+Watches `IntentOpened` on every chain with an escrow, checks the intent (escrow, settler, pair, deadline,
+price), fills on the destination chain, then tracks the Reactive settlement back on the origin chain.
 
 ```bash
 cd solver && pnpm install
-pnpm start                                   # terminal 1: run the solver
-OPEN_ONLY=1 ../contracts/script/demo.sh      # terminal 2: open an intent, let the bot fill it
-pnpm test                                    # unit tests for the fill decision
+pnpm start                                                   # terminal 1: run the solver
+ORIGIN=unichain OPEN_ONLY=1 ../contracts/script/demo.sh      # terminal 2: open an intent, let the bot fill it
+pnpm test                                                    # unit tests for the fill decision
 ```
 
 After changing contracts, regenerate the shared ABIs with `./scripts/export-abis.sh`.
 
 ## Dashboard
 
-Live settlement timeline for every intent: opened (Sepolia) → filled (Base Sepolia) → reacted
-(Reactive Lasna) → repaid (Sepolia), with median settlement time and contract health.
+Live settlement timeline for every intent (opened → filled → reacted → repaid), **latency per hop**
+(median / p90 across the full loop) and contract health.
 
 ```bash
 cd web && pnpm install && pnpm dev     # http://localhost:3000
 ```
 
-The indexer runs server-side (RPC URLs from `.env` never reach the browser):
+The indexer runs server-side (RPC URLs from `.env` never reach the browser) and persists its state to
+`web/.data/`, so restarts resume instead of rescanning:
 
-- **Sepolia / Lasna:** full history from the deploy block (`startBlock` in `shared/deployments`).
-- **Base Sepolia:** ~5 blocks/s and free-tier RPCs cap `eth_getLogs` at 10 blocks, so history isn't
-  scanned. Each Reactive reaction carries the fill's `LogRecord` (block, tx hash, data) in the Lasna
-  transaction input, so fills are recovered exactly from Lasna; a live tail on Base shows new fills early.
+- **Route chains:** from each escrow's deploy block, one `eth_getLogs` per range covers the escrow, the settler
+  and the Reactive callback proxy. Log scans default to the public RPCs (Unichain allows 1000-block ranges,
+  Base 100), overridable with `*_LOGS_RPC_URL`.
+- **Lasna:** each Reactive reaction's system transaction carries the fill's `LogRecord` (block, tx hash, data),
+  so fills are recovered exactly from Lasna even outside a chain's scan window.
 - **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
   intents are flagged as "Callback failed".
 
@@ -97,8 +102,9 @@ Design: light "Airy Signal" glass style. See `web/brand.md`.
 
 ## Networks (testnet)
 
-| Role        | Chain            | Chain ID |
-|-------------|------------------|----------|
-| Origin      | Ethereum Sepolia | 11155111 |
-| Destination | Base Sepolia     | 84532    |
-| Reactive    | Reactive Lasna   | 5318007  |
+| Role                         | Chain            | Chain ID |
+|------------------------------|------------------|----------|
+| Origin + destination         | Unichain Sepolia | 1301     |
+| Origin + destination         | Base Sepolia     | 84532    |
+| Reactive (settlement)        | Reactive Lasna   | 5318007  |
+| Legacy first deploy (origin) | Ethereum Sepolia | 11155111 |

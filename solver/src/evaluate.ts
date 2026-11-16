@@ -17,12 +17,14 @@ export interface Intent {
 }
 
 export interface EvalContext {
-  originChainId: number;
-  destChainId: number;
-  escrow: Address;
-  settler: Address;
-  pairs: Record<string, Address>;
-  decimals: Record<string, number>; // lowercase token address => decimals
+  /** chainId => our IntentEscrow there */
+  escrows: Record<number, Address>;
+  /** chainId => our FillSettler there */
+  settlers: Record<number, Address>;
+  /** `${originChainId}:${inputToken}` (lowercase) => what we deliver */
+  pairs: Record<string, { destChainId: number; outputToken: Address }>;
+  /** `${chainId}:${token}` (lowercase) => decimals */
+  decimals: Record<string, number>;
   price: number;
   minEdgeBps: bigint;
   deadlineBufferSec: bigint;
@@ -45,22 +47,25 @@ export function maxOutputFor(inputAmount: bigint, inDec: number, outDec: number,
 
 /** Pure decision: should this solver fill this intent, and for how much? */
 export function evaluate(intent: Intent, ctx: EvalContext): Decision {
-  if (intent.originChainId !== BigInt(ctx.originChainId) || !eq(intent.originEscrow, ctx.escrow)) {
-    return { fill: false, reason: "unknown origin escrow" };
-  }
-  if (intent.destChainId !== BigInt(ctx.destChainId) || !eq(intent.destSettler, ctx.settler)) {
-    return { fill: false, reason: "unsupported destination" };
-  }
-  const expectedOut = ctx.pairs[intent.inputToken.toLowerCase()];
-  if (!expectedOut || !eq(expectedOut, intent.outputToken)) {
+  const origin = Number(intent.originChainId);
+  const dest = Number(intent.destChainId);
+
+  const escrow = ctx.escrows[origin];
+  if (!escrow || !eq(intent.originEscrow, escrow)) return { fill: false, reason: "unknown origin escrow" };
+
+  const settler = ctx.settlers[dest];
+  if (!settler || !eq(intent.destSettler, settler)) return { fill: false, reason: "unsupported destination" };
+
+  const pair = ctx.pairs[`${origin}:${intent.inputToken.toLowerCase()}`];
+  if (!pair || pair.destChainId !== dest || !eq(pair.outputToken, intent.outputToken)) {
     return { fill: false, reason: "unsupported token pair" };
   }
   if (BigInt(intent.fillDeadline) <= ctx.nowSec + ctx.deadlineBufferSec) {
     return { fill: false, reason: "deadline too close" };
   }
 
-  const inDec = ctx.decimals[intent.inputToken.toLowerCase()];
-  const outDec = ctx.decimals[intent.outputToken.toLowerCase()];
+  const inDec = ctx.decimals[`${origin}:${intent.inputToken.toLowerCase()}`];
+  const outDec = ctx.decimals[`${dest}:${intent.outputToken.toLowerCase()}`];
   if (inDec === undefined || outDec === undefined) return { fill: false, reason: "unknown token decimals" };
 
   const maxOutput = maxOutputFor(intent.inputAmount, inDec, outDec, ctx.price, ctx.minEdgeBps);
