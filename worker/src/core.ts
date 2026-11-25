@@ -1,7 +1,3 @@
-import "server-only";
-
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import {
   createPublicClient,
   decodeAbiParameters,
@@ -15,11 +11,10 @@ import {
   type PublicClient,
 } from "viem";
 
-// Import the generated ABI modules directly (Turbopack doesn't map the index's NodeNext ".js" specifiers).
-import { FillSettlerAbi } from "../../../../shared/abis/FillSettler";
-import { IntentEscrowAbi } from "../../../../shared/abis/IntentEscrow";
-import { RecoilReactiveAbi } from "../../../../shared/abis/RecoilReactive";
-import { TestTokenAbi } from "../../../../shared/abis/TestToken";
+import { FillSettlerAbi } from "../../shared/abis/FillSettler";
+import { IntentEscrowAbi } from "../../shared/abis/IntentEscrow";
+import { RecoilReactiveAbi } from "../../shared/abis/RecoilReactive";
+import { TestTokenAbi } from "../../shared/abis/TestToken";
 import type {
   ChainRef,
   ChainSync,
@@ -32,28 +27,24 @@ import type {
   LatencyStat,
   Step,
   TokenInfo,
-} from "../types";
-import { DATA_DIR, deploymentKey, reactiveChain, routeChainById, routeChains, SYSTEM_CONTRACT } from "./config";
+} from "../../web/src/lib/types";
+import { SYSTEM_CONTRACT, type Config } from "./config";
 
 /*
- * In-memory, incremental indexer for Recoil's routes (Unichain Sepolia <-> Base Sepolia, settled on Lasna),
- * persisted to web/.data so restarts resume instead of rescanning.
+ * Platform-neutral Recoil indexer (runs inside a Durable Object).
  *
- *  - Each route chain: from its escrow's deploy block, scan IntentEscrow (opened / settled / rejected / refunded),
- *    FillSettler (Filled) and the Reactive callback proxy (payload logs = failed callbacks) in one getLogs call.
- *  - Reactive Lasna: RecoilReactive.SettlementRequested. Each Lasna system tx carries the destination fill's
- *    LogRecord (block, tx hash, data), so fills that happened before a chain's scan window are recovered exactly.
- *  - Spans adapt per RPC: halve when a range is rejected, grow back on success.
+ *  - Route chains (Unichain Sepolia, Base Sepolia): from each escrow's deploy block, one eth_getLogs per range
+ *    covers IntentEscrow, FillSettler and the Reactive callback proxy (payload logs = failed callbacks).
+ *  - Reactive Lasna: RecoilReactive.SettlementRequested; each Lasna system tx carries the fill's LogRecord, so
+ *    fills are recovered exactly even outside a chain's scan window.
+ *
+ * Built for the Workers Free plan: every tick has a hard cap on outbound requests (50 subrequests per
+ * invocation) and only does a slice of work, so CPU per invocation stays small; the rest continues next tick.
  */
-
-const TICK_MS = 2_000;
-const REQUESTS_PER_TICK = 30;
-const HEALTH_EVERY_MS = 15_000;
-const SAVE_EVERY_MS = 10_000;
-const PERSIST_VERSION = 2;
 
 const SETTLE_SELECTOR = "529e69c2"; // settle(address,bytes32,uint256,address,address,uint256)
 const REJECT_REASONS = ["Intent not open", "Wrong fill chain", "Wrong settler", "Insufficient output"];
+const HEALTH_EVERY_MS = 30_000;
 
 const systemAbi = parseAbi(["function debt(address) view returns (uint256)"]);
 
@@ -79,16 +70,7 @@ const reactInputParams = [
   },
 ] as const;
 
-interface Cursor {
-  start: bigint;
-  next: bigint;
-  head: bigint;
-  chunk: bigint;
-  maxChunk: bigint;
-  error?: string;
-}
-
-interface Rec {
+export interface Rec {
   hash: Hex;
   originChainId?: number;
   destChainId?: number;
@@ -99,119 +81,166 @@ interface Rec {
   settled?: IntentView["settled"];
 }
 
-interface Persisted {
-  version: number;
-  deploymentKey: string;
-  cursors: Record<string, string>;
-  records: Rec[];
-  blockTimes: [string, number][];
+interface Cursor {
+  start: bigint;
+  next: bigint;
+  head: bigint;
+  chunk: bigint;
+  maxChunk: bigint;
+  error?: string;
+  /** after an HTTP 429, skip this chain until then (ms epoch) instead of shrinking the range */
+  backoffUntil?: number;
 }
 
-const ref = (id: number | undefined): ChainRef | undefined => {
-  if (id === reactiveChain.id) return { id, name: reactiveChain.name, short: reactiveChain.short };
-  const c = id === undefined ? undefined : routeChainById(id);
-  return c && { id: c.id, name: c.name, short: c.short };
-};
+/** What the Durable Object persists. Writes are synchronous SQLite calls. */
+export interface Store {
+  saveRecord(r: Rec): void;
+  saveBlockTime(id: string, ts: number): void;
+}
 
-class Indexer {
+export interface PersistedState {
+  records: Rec[];
+  blockTimes: [string, number][];
+  cursors: Record<string, string>;
+  health?: Health;
+}
+
+/** Thrown when a tick has used its subrequest budget; the tick stops and continues next time. */
+class BudgetExhausted extends Error {}
+
+/** viem wraps errors thrown by fetchFn (e.g. in HttpRequestError), so walk the cause chain. */
+function isBudget(err: unknown): boolean {
+  for (let e = err as { cause?: unknown; message?: string } | undefined, i = 0; e && i < 8; e = e.cause as typeof e, i++) {
+    if (e instanceof BudgetExhausted || e.message?.includes("subrequest budget used")) return true;
+  }
+  return false;
+}
+
+export class IndexerCore {
   private pub = new Map<string, PublicClient>();
-  private logs = new Map<string, PublicClient>();
   private cursors = new Map<string, Cursor>();
   private records = new Map<Hex, Rec>();
   private blockTimes = new Map<string, number>();
   private tokens = new Map<string, TokenInfo>();
   private health?: Health;
   private lastHealth = 0;
-  private lastSave = 0;
-  private dirty = false;
-  private running = false;
-  private budget = 0;
-  private file = path.join(DATA_DIR, "indexer.json");
+  private fetches = 0;
+  private fetchLimit = 0;
 
-  constructor() {
-    const mk = (rpc: string) => createPublicClient({ transport: http(rpc, { retryCount: 1, timeout: 15_000 }) }) as PublicClient;
-    for (const c of routeChains) {
-      if (!c.escrow && !c.settler) continue;
-      const pub = mk(c.rpc);
-      this.pub.set(String(c.id), pub);
-      this.logs.set(String(c.id), c.logsRpc === c.rpc ? pub : mk(c.logsRpc));
+  constructor(
+    private cfg: Config,
+    private store: Store,
+    saved?: PersistedState,
+  ) {
+    // Counting fetch: every RPC call goes through it, so a tick can't exceed its subrequest budget.
+    const fetchFn = (input: string | URL | Request, init?: RequestInit) => {
+      if (this.fetches >= this.fetchLimit) throw new BudgetExhausted("subrequest budget used");
+      this.fetches++;
+      return fetch(input, init);
+    };
+    const mk = (rpc: string) => createPublicClient({ transport: http(rpc, { retryCount: 0, timeout: 10_000, fetchFn }) }) as PublicClient;
+    for (const c of cfg.routeChains) if (c.escrow || c.settler) this.pub.set(String(c.id), mk(c.rpc));
+    this.pub.set("reactive", mk(cfg.reactive.rpc));
+
+    if (saved) {
+      for (const r of saved.records) this.records.set(r.hash, r);
+      for (const [k, v] of saved.blockTimes) this.blockTimes.set(k, v);
+      for (const [k, next] of Object.entries(saved.cursors)) {
+        const { start, max } = this.cursorDefaults(k, BigInt(next));
+        this.cursors.set(k, { start, next: BigInt(next), head: BigInt(next), chunk: max, maxChunk: max });
+      }
+      this.health = saved.health;
     }
-    const lasna = mk(reactiveChain.rpc);
-    this.pub.set("reactive", lasna);
-    this.logs.set("reactive", lasna);
-    this.load();
   }
 
-  start() {
-    if (this.running) return;
-    this.running = true;
-    const loop = async () => {
-      try {
-        await this.tick();
-      } catch (err) {
-        console.error("[indexer] tick failed", err);
-      }
-      setTimeout(loop, TICK_MS);
-    };
-    void loop();
+  private cursorDefaults(key: string, fallbackStart: bigint) {
+    if (key === "reactive") return { start: this.cfg.reactive.startBlock, max: this.cfg.reactive.maxChunk };
+    const c = this.routeChain(Number(key));
+    return { start: c?.escrowStartBlock ?? fallbackStart, max: c?.maxChunk ?? 1000n };
+  }
+
+  private routeChain(id: number) {
+    return this.cfg.routeChains.find((c) => c.id === id);
+  }
+
+  cursorState(): Record<string, string> {
+    return Object.fromEntries([...this.cursors].map(([k, c]) => [k, c.next.toString()]));
+  }
+
+  healthState() {
+    return this.health;
   }
 
   // ------------------------------------------------------------------ tick
 
-  private async tick() {
-    this.budget = REQUESTS_PER_TICK;
-    // Retried every tick until every route token's metadata has loaded (RPCs fail transiently).
-    const expected = routeChains.reduce((n, c) => n + (c.inputToken ? 1 : 0) + (c.outputToken ? 1 : 0), 0);
-    if (this.tokens.size < expected) await this.loadTokens();
+  /** One slice of work. Returns the number of RPC calls made. */
+  async tick(maxFetches: number): Promise<number> {
+    this.fetches = 0;
+    this.fetchLimit = maxFetches;
+    try {
+      const expected = this.cfg.routeChains.reduce((n, c) => n + (c.inputToken ? 1 : 0) + (c.outputToken ? 1 : 0), 0);
+      if (this.tokens.size < expected) await this.loadTokens();
 
-    await Promise.all([...this.pub.keys()].map((k) => this.refreshHead(k)));
+      await Promise.all([...this.pub.keys()].map((k) => this.refreshHead(k)));
+      if (Date.now() - this.lastHealth > HEALTH_EVERY_MS) await this.refreshHealth();
 
-    await this.scan("reactive", [reactiveChain.reactive], (l) => this.onReactiveLogs(l));
-    for (const c of routeChains) {
-      const addrs = [c.escrow, c.settler, c.escrow ? c.callbackProxy : undefined].filter(Boolean) as Address[];
-      if (addrs.length) await this.scan(String(c.id), addrs, (l) => this.onRouteLogs(c.id, l));
+      // Split what's left fairly, so one chain's backfill can't starve the others.
+      const scans: [string, Address[], (l: Log[]) => Promise<void>][] = [
+        ["reactive", [this.cfg.reactive.reactive], (l) => this.onReactiveLogs(l)],
+      ];
+      for (const c of this.cfg.routeChains) {
+        const addrs = [c.escrow, c.settler, c.escrow ? c.callbackProxy : undefined].filter(Boolean) as Address[];
+        if (addrs.length) scans.push([String(c.id), addrs, (l) => this.onRouteLogs(c.id, l)]);
+      }
+      const share = Math.max(2, Math.floor((this.fetchLimit - this.fetches) / scans.length));
+      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, share);
+      // Any budget left (e.g. other chains are caught up) goes to whoever still has history to scan.
+      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, this.fetchLimit);
+    } catch (err) {
+      if (!isBudget(err)) throw err;
     }
-
-    if (Date.now() - this.lastHealth > HEALTH_EVERY_MS) await this.refreshHealth();
-    if (this.dirty && Date.now() - this.lastSave > SAVE_EVERY_MS) this.save();
+    return this.fetches;
   }
 
   private async refreshHead(key: string) {
     try {
-      const head = await this.logs.get(key)!.getBlockNumber();
+      const head = await this.pub.get(key)!.getBlockNumber();
       let c = this.cursors.get(key);
       if (!c) {
-        const cfg = key === "reactive" ? undefined : routeChainById(Number(key));
-        const max = key === "reactive" ? reactiveChain.maxChunk : cfg!.maxChunk;
-        const start = key === "reactive" ? reactiveChain.startBlock : (cfg!.escrowStartBlock ?? head);
+        const { start, max } = this.cursorDefaults(key, head);
         c = { start, next: start, head, chunk: max, maxChunk: max };
         this.cursors.set(key, c);
       }
       c.head = head;
     } catch (err) {
+      if (isBudget(err)) throw new BudgetExhausted();
       const c = this.cursors.get(key);
       if (c) c.error = short(err);
     }
   }
 
-  /** Scans forward from the cursor in adaptive chunks until head or the request budget runs out. */
-  private async scan(key: string, address: Address[], onLogs: (logs: Log[]) => Promise<void>) {
+  private async scan(key: string, address: Address[], onLogs: (logs: Log[]) => Promise<void>, maxCalls: number) {
     const c = this.cursors.get(key);
     if (!c) return;
-    while (c.next <= c.head && this.budget > 0) {
+    if (c.backoffUntil && Date.now() < c.backoffUntil) return;
+    const stopAt = this.fetches + maxCalls;
+    while (c.next <= c.head && this.fetches < stopAt && this.fetches < this.fetchLimit) {
       const to = minB(c.next + c.chunk - 1n, c.head);
-      this.budget--;
       try {
-        const logs = await this.logs.get(key)!.getLogs({ address, fromBlock: c.next, toBlock: to });
+        const logs = await this.pub.get(key)!.getLogs({ address, fromBlock: c.next, toBlock: to });
         await onLogs(logs);
         c.next = to + 1n;
         c.error = undefined;
-        this.dirty = true;
         if (c.chunk < c.maxChunk) c.chunk = minB(c.chunk * 2n, c.maxChunk);
       } catch (err) {
+        if (isBudget(err)) throw new BudgetExhausted();
         c.error = short(err);
+        if ((err as { status?: number }).status === 429 || c.error.includes("status 429")) {
+          c.backoffUntil = Date.now() + 10_000; // rate-limited: wait, don't shrink the range
+          break;
+        }
         if (c.chunk > 1n) c.chunk = c.chunk / 2n;
-        else break; // even a single block failed: give up until next tick
+        else break;
       }
     }
   }
@@ -219,7 +248,7 @@ class Indexer {
   // ------------------------------------------------------------------ handlers
 
   private async onRouteLogs(chainId: number, logs: Log[]) {
-    const cfg = routeChainById(chainId)!;
+    const cfg = this.routeChain(chainId)!;
 
     if (cfg.escrow) {
       const escrowLogs = logs.filter((l) => eqAddr(l.address, cfg.escrow!));
@@ -247,9 +276,10 @@ class Indexer {
           r.settled = { ...step, kind: "settled" };
         } else if (ev.eventName === "SettlementRejected") {
           r.settled = { ...step, kind: "rejected", reason: REJECT_REASONS[Number(ev.args.reason)] ?? "Rejected" };
-        } else if (ev.eventName === "IntentRefunded") {
+        } else {
           r.settled = { ...step, kind: "refunded" };
         }
+        this.store.saveRecord(r);
       }
 
       // The callback proxy only logs the payload when a callback FAILS (e.g. settle() ran out of gas).
@@ -259,7 +289,10 @@ class Indexer {
         const at = data.indexOf(SETTLE_SELECTOR);
         if (at < 0) continue;
         const r = this.records.get(`0x${data.slice(at + 8 + 64, at + 8 + 128)}` as Hex);
-        if (r && !r.callbackFailed) r.callbackFailed = await this.step(chainId, l);
+        if (r && !r.callbackFailed) {
+          r.callbackFailed = await this.step(chainId, l);
+          this.store.saveRecord(r);
+        }
       }
     }
 
@@ -270,6 +303,7 @@ class Indexer {
         r.destChainId = chainId;
         r.originChainId ??= Number(ev.args.originChainId);
         r.filled = { ...(await this.step(chainId, ev)), solver: ev.args.solver, amountOut: ev.args.amountOut.toString() };
+        this.store.saveRecord(r);
       }
     }
   }
@@ -279,22 +313,23 @@ class Indexer {
       const r = this.record(ev.args.intentHash as Hex);
       r.originChainId ??= Number(ev.args.originChainId);
       r.destChainId ??= Number(ev.args.fillChainId);
-      r.reacted = await this.step(reactiveChain.id, ev);
+      r.reacted = await this.step(this.cfg.reactive.id, ev);
       if (!r.filled && ev.transactionHash) await this.recoverFill(r, ev.transactionHash);
+      this.store.saveRecord(r);
     }
   }
 
-  /** Decodes the destination fill's LogRecord from the Lasna transaction that delivered it to react(). */
   private async recoverFill(r: Rec, lasnaTx: Hex) {
     try {
       const tx = await this.pub.get("reactive")!.getTransaction({ hash: lasnaTx });
       const [, rec] = decodeAbiParameters(reactInputParams, `0x${tx.input.slice(10)}`);
-      const dest = routeChainById(Number(rec.chainId));
+      const dest = this.routeChain(Number(rec.chainId));
       if (!dest?.settler || !eqAddr(rec.contractAddress, dest.settler) || !this.pub.has(String(dest.id))) return;
       const [, , amountOut] = decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], rec.data);
       const step = await this.step(dest.id, { transactionHash: numberToHex(rec.txHash, { size: 32 }), blockNumber: rec.blockNumber });
       r.filled = { ...step, solver: numberToHex(rec.topic3, { size: 32 }).replace(/^0x0{24}/, "0x"), amountOut: amountOut.toString() };
     } catch (err) {
+      if (isBudget(err)) throw new BudgetExhausted();
       console.warn("[indexer] could not recover fill from Lasna tx", lasnaTx, short(err));
     }
   }
@@ -302,16 +337,16 @@ class Indexer {
   // ------------------------------------------------------------------ health
 
   private async refreshHealth() {
-    this.lastHealth = Date.now();
     try {
       const lasna = this.pub.get("reactive")!;
+      const r = this.cfg.reactive.reactive;
       const [reactiveBalance, reactiveDebt, callbackGasLimit] = await Promise.all([
-        lasna.getBalance({ address: reactiveChain.reactive }),
-        lasna.readContract({ address: SYSTEM_CONTRACT, abi: systemAbi, functionName: "debt", args: [reactiveChain.reactive] }),
-        lasna.readContract({ address: reactiveChain.reactive, abi: RecoilReactiveAbi, functionName: "callbackGasLimit" }),
+        lasna.getBalance({ address: r }),
+        lasna.readContract({ address: SYSTEM_CONTRACT, abi: systemAbi, functionName: "debt", args: [r] }),
+        lasna.readContract({ address: r, abi: RecoilReactiveAbi, functionName: "callbackGasLimit" }),
       ]);
       const escrows = await Promise.all(
-        routeChains
+        this.cfg.routeChains
           .filter((c) => c.escrow && this.pub.has(String(c.id)))
           .map(async (c) => {
             const client = this.pub.get(String(c.id))!;
@@ -319,13 +354,7 @@ class Indexer {
               client.getBalance({ address: c.escrow! }),
               client.readContract({ address: c.callbackProxy, abi: systemAbi, functionName: "debt", args: [c.escrow!] }),
             ]);
-            return {
-              chain: ref(c.id)!,
-              address: c.escrow!,
-              url: `${c.explorer}/address/${c.escrow}`,
-              balance: balance.toString(),
-              debt: debt.toString(),
-            };
+            return { chain: this.ref(c.id)!, address: c.escrow!, url: `${c.explorer}/address/${c.escrow}`, balance: balance.toString(), debt: debt.toString() };
           }),
       );
       this.health = {
@@ -335,77 +364,33 @@ class Indexer {
         escrows,
         checkedAt: Date.now(),
       };
+      this.lastHealth = Date.now();
     } catch (err) {
-      console.error("[indexer] health check failed", short(err));
-    }
-  }
-
-  // ------------------------------------------------------------------ persistence
-
-  private load() {
-    try {
-      if (!existsSync(this.file)) return;
-      const p = JSON.parse(readFileSync(this.file, "utf8")) as Persisted;
-      if (p.version !== PERSIST_VERSION || p.deploymentKey !== deploymentKey) {
-        console.log("[indexer] saved index is for other contracts; starting fresh");
-        return;
-      }
-      for (const r of p.records) this.records.set(r.hash, r);
-      for (const [k, v] of p.blockTimes) this.blockTimes.set(k, v);
-      for (const [k, next] of Object.entries(p.cursors)) {
-        const cfg = k === "reactive" ? undefined : routeChainById(Number(k));
-        const max = k === "reactive" ? reactiveChain.maxChunk : (cfg?.maxChunk ?? 10n);
-        const start = k === "reactive" ? reactiveChain.startBlock : (cfg?.escrowStartBlock ?? BigInt(next));
-        this.cursors.set(k, { start, next: BigInt(next), head: BigInt(next), chunk: max, maxChunk: max });
-      }
-      console.log(`[indexer] resumed: ${this.records.size} intents, ${this.cursors.size} cursors`);
-    } catch (err) {
-      console.warn("[indexer] could not load saved index; starting fresh", short(err));
-    }
-  }
-
-  private save() {
-    try {
-      mkdirSync(DATA_DIR, { recursive: true });
-      const p: Persisted = {
-        version: PERSIST_VERSION,
-        deploymentKey,
-        cursors: Object.fromEntries([...this.cursors].map(([k, c]) => [k, c.next.toString()])),
-        records: [...this.records.values()],
-        blockTimes: [...this.blockTimes],
-      };
-      const tmp = `${this.file}.tmp`;
-      writeFileSync(tmp, JSON.stringify(p));
-      renameSync(tmp, this.file); // atomic replace
-      this.lastSave = Date.now();
-      this.dirty = false;
-    } catch (err) {
-      console.warn("[indexer] save failed", short(err));
+      if (isBudget(err)) throw new BudgetExhausted();
+      console.warn("[indexer] health check failed", short(err));
     }
   }
 
   // ------------------------------------------------------------------ helpers
 
   private async loadTokens() {
-    await Promise.all(
-      routeChains.flatMap((c) =>
-        [c.inputToken, c.outputToken]
-          .filter((a): a is Address => Boolean(a))
-          .map(async (address) => {
-            const client = this.pub.get(String(c.id));
-            if (!client || this.tokens.has(`${c.id}:${address.toLowerCase()}`)) return;
-            try {
-              const [symbol, decimals] = await Promise.all([
-                client.readContract({ address, abi: TestTokenAbi, functionName: "symbol" }),
-                client.readContract({ address, abi: TestTokenAbi, functionName: "decimals" }),
-              ]);
-              this.tokens.set(`${c.id}:${address.toLowerCase()}`, { address, symbol, decimals });
-            } catch (err) {
-              console.error("[indexer] token metadata failed", short(err));
-            }
-          }),
-      ),
-    );
+    for (const c of this.cfg.routeChains) {
+      const client = this.pub.get(String(c.id));
+      if (!client) continue;
+      for (const address of [c.inputToken, c.outputToken]) {
+        if (!address || this.tokens.has(`${c.id}:${address.toLowerCase()}`)) continue;
+        try {
+          const [symbol, decimals] = await Promise.all([
+            client.readContract({ address, abi: TestTokenAbi, functionName: "symbol" }),
+            client.readContract({ address, abi: TestTokenAbi, functionName: "decimals" }),
+          ]);
+          this.tokens.set(`${c.id}:${address.toLowerCase()}`, { address, symbol, decimals });
+        } catch (err) {
+          if (isBudget(err)) throw new BudgetExhausted();
+          console.warn("[indexer] token metadata failed", short(err));
+        }
+      }
+    }
   }
 
   private token(chainId: number, address: string): TokenInfo {
@@ -418,8 +403,14 @@ class Indexer {
     return r;
   }
 
+  private ref(id: number | undefined): ChainRef | undefined {
+    if (id === this.cfg.reactive.id) return { id, name: this.cfg.reactive.name, short: this.cfg.reactive.short };
+    const c = id === undefined ? undefined : this.routeChain(id);
+    return c && { id: c.id, name: c.name, short: c.short };
+  }
+
   private explorer(chainId: number) {
-    return chainId === reactiveChain.id ? reactiveChain.explorer : routeChainById(chainId)!.explorer;
+    return chainId === this.cfg.reactive.id ? this.cfg.reactive.explorer : this.routeChain(chainId)!.explorer;
   }
 
   private async step(chainId: number, log: { transactionHash: Hex | null; blockNumber: bigint | null }): Promise<Step> {
@@ -427,10 +418,11 @@ class Indexer {
     const id = `${chainId}:${block}`;
     let ts = this.blockTimes.get(id);
     if (ts === undefined) {
-      const key = chainId === reactiveChain.id ? "reactive" : String(chainId);
+      const key = chainId === this.cfg.reactive.id ? "reactive" : String(chainId);
       const b = await this.pub.get(key)!.getBlock({ blockNumber: block });
       ts = Number(b.timestamp);
       this.blockTimes.set(id, ts);
+      this.store.saveBlockTime(id, ts);
     }
     return { tx: log.transactionHash ?? "", block: Number(block), ts, url: `${this.explorer(chainId)}/tx/${log.transactionHash}` };
   }
@@ -440,13 +432,12 @@ class Indexer {
   snapshot(): DashboardState {
     const now = Math.floor(Date.now() / 1000);
     const intents: IntentView[] = [...this.records.values()]
-      .filter((r) => r.opened && r.originChainId !== undefined && ref(r.originChainId))
+      .filter((r) => r.opened && r.originChainId !== undefined && this.ref(r.originChainId))
       .map((r) => ({
         hash: r.hash,
         status: statusOf(r, now),
-        origin: ref(r.originChainId)!,
-        dest: ref(r.destChainId),
-        // Resolve token metadata at read time so a failed early lookup doesn't stick as "?".
+        origin: this.ref(r.originChainId)!,
+        dest: this.ref(r.destChainId),
         opened: r.opened && {
           ...r.opened,
           input: this.token(r.originChainId!, r.opened.input.address),
@@ -480,26 +471,22 @@ class Indexer {
     };
 
     const contracts: ContractRef[] = [];
-    for (const c of routeChains) {
+    for (const c of this.cfg.routeChains) {
       if (c.escrow) contracts.push({ name: "IntentEscrow", chain: c.name, address: c.escrow, url: `${c.explorer}/address/${c.escrow}` });
       if (c.settler) contracts.push({ name: "FillSettler", chain: c.name, address: c.settler, url: `${c.explorer}/address/${c.settler}` });
     }
-    contracts.push({
-      name: "RecoilReactive",
-      chain: reactiveChain.name,
-      address: reactiveChain.reactive,
-      url: `${reactiveChain.explorer}/address/${reactiveChain.reactive}`,
-    });
+    const rc = this.cfg.reactive;
+    contracts.push({ name: "RecoilReactive", chain: rc.name, address: rc.reactive, url: `${rc.explorer}/address/${rc.reactive}` });
 
-    const routes = routeChains.flatMap((o) =>
-      o.escrow ? routeChains.filter((d) => d.id !== o.id && d.settler).map((d) => ({ origin: ref(o.id)!, dest: ref(d.id)! })) : [],
+    const routes = this.cfg.routeChains.flatMap((o) =>
+      o.escrow ? this.cfg.routeChains.filter((d) => d.id !== o.id && d.settler).map((d) => ({ origin: this.ref(o.id)!, dest: this.ref(d.id)! })) : [],
     );
 
     return {
       intents,
       chains: [
-        ...routeChains.filter((c) => this.cursors.has(String(c.id))).map((c) => chainSync(String(c.id), c.name)),
-        chainSync("reactive", reactiveChain.name),
+        ...this.cfg.routeChains.filter((c) => this.cursors.has(String(c.id))).map((c) => chainSync(String(c.id), c.name)),
+        chainSync("reactive", rc.name),
       ],
       health: this.health,
       stats: {
@@ -550,20 +537,9 @@ function summarize(values: (number | undefined)[]): LatencyStat {
 
 const minB = (a: bigint, b: bigint) => (a < b ? a : b);
 const eqAddr = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const short = (err: unknown) => {
+export const short = (err: unknown) => {
   if (!(err instanceof Error)) return String(err).slice(0, 200);
-  // viem puts the useful part (status, URL, RPC message) in `details` / later lines, not the first line.
   const e = err as Error & { shortMessage?: string; details?: string; status?: number };
   const head = e.shortMessage ?? e.message.split("\n")[0];
   return [head, e.status ? `status ${e.status}` : "", e.details ?? ""].filter(Boolean).join(" | ").slice(0, 300);
 };
-
-// One indexer per server process (survives dev hot reloads).
-const g = globalThis as unknown as { __recoilIndexer?: Indexer };
-export function getIndexer(): Indexer {
-  if (!g.__recoilIndexer) {
-    g.__recoilIndexer = new Indexer();
-    g.__recoilIndexer.start();
-  }
-  return g.__recoilIndexer;
-}

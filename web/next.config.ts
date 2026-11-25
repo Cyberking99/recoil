@@ -1,15 +1,11 @@
-import path from "node:path";
 import type { NextConfig } from "next";
 
-// The monorepo root (recoil/): lets the app import ../shared/abis and read ../shared/deployments.
-const repoRoot = path.resolve(process.cwd(), "..");
-
+// The dashboard is a static export served by the Cloudflare Worker in ../worker, which also answers /api/state
+// from its Durable Object indexer. In `next dev`, point the client at a local `wrangler dev` with
+// NEXT_PUBLIC_API_BASE=http://localhost:8787.
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
-  outputFileTracingRoot: repoRoot,
+  output: "export",
   turbopack: {
-    root: repoRoot,
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

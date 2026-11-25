@@ -24,7 +24,8 @@ recoil/
 ├── shared/                    # used by solver + web
 │   ├── abis/                  # exported contract ABIs
 │   └── deployments/           # addresses + start blocks per chain (JSON)
-└── web/                       # Next.js dashboard: live timelines, per-hop latency, health
+├── web/                       # Next.js dashboard (static export): live timelines, per-hop latency, health
+└── worker/                    # Cloudflare Worker + Durable Object indexer serving web/ and /api/state
 ```
 
 ## Flow
@@ -80,18 +81,30 @@ After changing contracts, regenerate the shared ABIs with `./scripts/export-abis
 Live settlement timeline for every intent (opened → filled → reacted → repaid), **latency per hop**
 (median / p90 across the full loop) and contract health.
 
+**Live:** https://recoil.recoil-worker.workers.dev
+
+Hosted on **Cloudflare Workers (free plan)**: one Worker serves the static Next.js export and `/api/state`;
+a **Durable Object** runs the indexer, waking itself with alarms every 3 s and keeping its state in SQLite.
+
 ```bash
-cd web && pnpm install && pnpm dev     # http://localhost:3000
+cd worker && pnpm install
+pnpm deploy                 # builds web/ (static export) and deploys the Worker
+pnpm dev                    # local Worker + Durable Object on http://localhost:8787 (build web/ first)
 ```
 
-The indexer runs server-side (RPC URLs from `.env` never reach the browser) and persists its state to
-`web/.data/`, so restarts resume instead of rescanning:
+For UI work with hot reload: run `pnpm dev` in `worker/`, then in `web/`:
+`NEXT_PUBLIC_API_BASE=http://localhost:8787 pnpm dev`.
+
+How the indexer fits the free plan:
 
 - **Route chains:** from each escrow's deploy block, one `eth_getLogs` per range covers the escrow, the settler
-  and the Reactive callback proxy. Log scans default to the public RPCs (Unichain allows 1000-block ranges,
-  Base 100), overridable with `*_LOGS_RPC_URL`.
+  and the Reactive callback proxy. Public RPCs only (no secrets): publicnode for Base (50,000-block ranges),
+  the official Unichain RPC (publicnode's Unichain node is pruned).
 - **Lasna:** each Reactive reaction's system transaction carries the fill's `LogRecord` (block, tx hash, data),
   so fills are recovered exactly from Lasna even outside a chain's scan window.
+- **Budgets:** ≤ 40 outbound requests per wake-up, shared fairly across chains; HTTP 429 → back off, not shrink.
+  ~29k alarms/day and throttled writes keep it inside the free Durable Object limits; an in-memory cache in the
+  Worker collapses dashboard polling. A once-a-minute cron restarts the alarm chain if it ever stops.
 - **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
   intents are flagged as "Callback failed".
 

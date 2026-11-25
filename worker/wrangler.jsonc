@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "recoil",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Cloudflare account that hosts the Worker (account IDs are not secret)
+  "account_id": "8e7cc778cd21f6ad23f3642680fd196e",
+
+  // The dashboard is a static Next.js export; only /api/* reaches the Worker script.
+  "assets": {
+    "directory": "../web/out",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // One indexer instance: it wakes itself with alarms and keeps state in SQLite.
+  "durable_objects": {
+    "bindings": [{ "name": "INDEXER", "class_name": "IndexerDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IndexerDO"] }],
+
+  // Safety net: if the alarm chain ever stops, the cron restarts it within a minute.
+  "triggers": { "crons": ["* * * * *"] },
+
+  // Public RPCs only, so the Worker holds no secrets.
+  //  - Base: publicnode keeps full history and allows 50,000-block eth_getLogs ranges.
+  //  - Unichain: publicnode's node is pruned ("pruned history unavailable"), so use the official RPC (1,000 blocks).
+  "vars": {
+    "UNICHAIN_RPC_URL": "https://sepolia.unichain.org",
+    "UNICHAIN_LOG_CHUNK": "1000",
+    "BASE_RPC_URL": "https://base-sepolia-rpc.publicnode.com",
+    "BASE_LOG_CHUNK": "20000",
+    "LASNA_RPC_URL": "https://lasna-rpc.rnk.dev/",
+    "LASNA_LOG_CHUNK": "5000"
+  },
+
+  "observability": { "enabled": true }
+}

@@ -21,3 +21,8 @@ dist/
 
 # backups
 *.bak
+
+# static export (served by the Worker)
+web/out/
+# wrangler local state
+worker/.wrangler/

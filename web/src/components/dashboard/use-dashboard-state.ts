@@ -17,7 +17,8 @@ export function useDashboardState() {
     const ctrl = new AbortController();
     inFlight.current = ctrl;
     try {
-      const res = await fetch("/api/state", { cache: "no-store", signal: ctrl.signal });
+      // Same origin in production (the Worker serves both); NEXT_PUBLIC_API_BASE points `next dev` at `wrangler dev`.
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_BASE ?? ""}/api/state`, { cache: "no-store", signal: ctrl.signal });
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `Request failed (${res.status})`);
       setData(body as DashboardState);
