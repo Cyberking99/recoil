@@ -57,7 +57,11 @@ forge test
    ```
    `DeployChain` (each route chain: escrow, settler, test tokens) → `ConfigureReactive` (Lasna: subscribe
    settlers, allow escrows). Addresses land in `shared/deployments/<chainId>.json`.
-4. Run one intent end to end and wait for Reactive to settle it:
+4. Verify the contracts (Uniscan + Basescan via Etherscan v2, Lasna via Sourcify):
+   ```bash
+   ./script/verify.sh                                 # needs ETHERSCAN_API_KEY in .env
+   ```
+5. Run one intent end to end and wait for Reactive to settle it:
    ```bash
    ORIGIN=unichain ./script/demo.sh                   # or ORIGIN=base for the reverse route
    ```
