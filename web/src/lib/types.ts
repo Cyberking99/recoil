@@ -31,6 +31,30 @@ export interface RouteView {
   originExplorer: string;
 }
 
+/** One thing the hosted solver/keeper did (or decided not to do), newest first. */
+export interface SolverActivity {
+  /** ms epoch */
+  at: number;
+  kind: "fill" | "skip" | "refund" | "liquidity" | "error";
+  intent?: string;
+  chainId?: number;
+  detail: string;
+  tx?: string;
+  url?: string;
+}
+
+export interface SolverStats {
+  /** intents this solver filled (all time, from the index) */
+  fills: number;
+  /** of those, repaid on the origin chain by the Reactive callback */
+  repaid: number;
+  /** expired, unfilled intents refunded to their users (the keeper triggers these) */
+  refunds: number;
+  /** total delivered, per output token */
+  volume: { symbol: string; decimals: number; amount: string }[];
+  openToFill: LatencyStat;
+}
+
 /** The hosted solver (runs inside the indexer). Its quote lets the UI pick a fillable minOutput. */
 export interface SolverInfo {
   address: string;
@@ -38,6 +62,8 @@ export interface SolverInfo {
   price: number;
   minEdgeBps: number;
   lastError?: string;
+  stats?: SolverStats;
+  activity?: SolverActivity[];
 }
 
 export type IntentStatus =

@@ -27,12 +27,14 @@ import type {
   Latency,
   LatencyStat,
   RouteView,
+  SolverActivity,
+  SolverStats,
   Step,
   TokenInfo,
 } from "../../web/src/lib/types";
 import type { Intent } from "../../solver/src/evaluate";
 import { SYSTEM_CONTRACT, type Config } from "./config";
-import { Solver, type FillJob } from "./solver";
+import { Solver, type FillJob, type RefundJob } from "./solver";
 
 /*
  * Platform-neutral Recoil indexer (runs inside a Durable Object).
@@ -104,6 +106,7 @@ interface Cursor {
 export interface Store {
   saveRecord(r: Rec): void;
   saveBlockTime(id: string, ts: number): void;
+  saveActivity(a: SolverActivity[]): void;
 }
 
 export interface PersistedState {
@@ -111,6 +114,7 @@ export interface PersistedState {
   blockTimes: [string, number][];
   cursors: Record<string, string>;
   health?: Health;
+  activity?: SolverActivity[];
 }
 
 export interface SolverOptions {
@@ -139,6 +143,8 @@ export class IndexerCore {
   private records = new Map<Hex, Rec>();
   private blockTimes = new Map<string, number>();
   private tokens = new Map<string, TokenInfo>();
+  /** chainId -> IntentEscrow.SETTLEMENT_GRACE (seconds after fillDeadline before refunds open) */
+  private grace = new Map<number, number>();
   private health?: Health;
   private lastHealth = 0;
   private fetches = 0;
@@ -173,7 +179,8 @@ export class IndexerCore {
     }
 
     if (solver) {
-      this.solver = new Solver(solver.key, cfg, (id) => this.pub.get(String(id)), transport, solver.price, solver.minEdgeBps);
+      this.solver = new Solver(solver.key, cfg, (id) => this.pub.get(String(id)), transport, solver.price, solver.minEdgeBps,
+        saved?.activity, (a) => store.saveActivity(a));
     }
   }
 
@@ -204,6 +211,7 @@ export class IndexerCore {
     try {
       const expected = this.cfg.routeChains.reduce((n, c) => n + (c.inputToken ? 1 : 0) + (c.outputToken ? 1 : 0), 0);
       if (this.tokens.size < expected) await this.loadTokens();
+      if (this.solver && this.grace.size < this.cfg.routeChains.filter((c) => c.escrow).length) await this.loadGrace();
 
       await Promise.all([...this.pub.keys()].map((k) => this.refreshHead(k)));
       if (Date.now() - this.lastHealth > HEALTH_EVERY_MS) await this.refreshHealth();
@@ -224,7 +232,10 @@ export class IndexerCore {
       for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, scanBudget());
 
       // Fill what the scans just found (the reserve guarantees room for at least one fill).
-      if (this.solver) await this.solver.run(this.fillJobs(), this.decimals(), isBudget);
+      if (this.solver) {
+        await this.solver.run(this.fillJobs(), this.decimals(), isBudget);
+        await this.solver.refund(this.refundJobs(), isBudget);
+      }
     } catch (err) {
       if (!isBudget(err)) throw err;
     }
@@ -431,6 +442,53 @@ export class IndexerCore {
     return jobs;
   }
 
+  /** Expired intents nobody filled, whose refund window (fillDeadline + SETTLEMENT_GRACE) is open. */
+  private refundJobs(): RefundJob[] {
+    const now = Math.floor(Date.now() / 1000);
+    const jobs: RefundJob[] = [];
+    for (const r of this.records.values()) {
+      if (!r.opened || r.filled || r.reacted || r.settled || r.callbackFailed || r.originChainId === undefined) continue;
+      const grace = this.grace.get(r.originChainId);
+      // +15s: let the origin chain's block time pass the boundary before simulating.
+      if (grace === undefined || now <= r.opened.fillDeadline + grace + 15) continue;
+      jobs.push({ hash: r.hash, originChainId: r.originChainId });
+    }
+    return jobs;
+  }
+
+  private async loadGrace() {
+    for (const c of this.cfg.routeChains) {
+      const client = this.pub.get(String(c.id));
+      if (!c.escrow || !client || this.grace.has(c.id)) continue;
+      try {
+        const g = await client.readContract({ address: c.escrow, abi: IntentEscrowAbi, functionName: "SETTLEMENT_GRACE" });
+        this.grace.set(c.id, Number(g));
+      } catch (err) {
+        if (isBudget(err)) throw new BudgetExhausted();
+        console.warn("[indexer] SETTLEMENT_GRACE read failed", short(err));
+      }
+    }
+  }
+
+  private solverStats(intents: IntentView[], address: string): SolverStats {
+    const mine = intents.filter((i) => i.filled && eqAddr(i.filled.solver, address));
+    const volume = new Map<string, { symbol: string; decimals: number; amount: bigint }>();
+    for (const i of mine) {
+      const t = i.opened?.output;
+      if (!t) continue;
+      const v = volume.get(t.symbol) ?? { symbol: t.symbol, decimals: t.decimals, amount: 0n };
+      v.amount += BigInt(i.filled!.amountOut);
+      volume.set(t.symbol, v);
+    }
+    return {
+      fills: mine.length,
+      repaid: mine.filter((i) => i.status === "settled").length,
+      refunds: intents.filter((i) => i.status === "refunded").length,
+      volume: [...volume.values()].map((v) => ({ ...v, amount: v.amount.toString() })),
+      openToFill: summarize(mine.map((i) => i.latency.openToFill)),
+    };
+  }
+
   private decimals(): Record<string, number> {
     return Object.fromEntries([...this.tokens].map(([k, t]) => [k, t.decimals]));
   }
@@ -578,7 +636,7 @@ export class IndexerCore {
         fillToRepay: stat("fillToRepay"),
       },
       routes,
-      solver: this.solver?.info(),
+      solver: this.solver && { ...this.solver.info(), stats: this.solverStats(intents, this.solver.account.address) },
       contracts,
       updatedAt: Date.now(),
     };

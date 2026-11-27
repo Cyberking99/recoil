@@ -348,6 +348,7 @@ function WhatHappens({ route, solver }: { route: RouteView; solver?: string }) {
     { title: "Solver fills", body: `The hosted solver sends you tUSDC on ${route.dest.name}, usually within a few seconds.` },
     { title: "Reactive reacts", body: "RecoilReactive on Lasna sees the Filled event and requests a callback. No relayer, no oracle." },
     { title: "Solver repaid", body: `IntentEscrow on ${route.origin.name} releases your tWETH to the solver.` },
+    { title: "Or refunded", body: "If nobody fills before the deadline, the keeper returns your tWETH automatically 10 minutes later." },
   ];
   return (
     <div className="glass rounded-3xl p-6">

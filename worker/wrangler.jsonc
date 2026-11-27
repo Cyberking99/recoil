@@ -11,7 +11,7 @@
   "assets": {
     "directory": "../web/out",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api", "/api/*"]
   },
 
   // One indexer instance: it wakes itself with alarms and keeps state in SQLite.

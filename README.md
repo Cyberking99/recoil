@@ -91,7 +91,7 @@ Live settlement timeline for every intent (opened → filled → reacted → rep
 free test tWETH if needed, approves the escrow and calls `open()`; you only need testnet ETH for gas. A hosted
 solver fills it and the card under the form follows it live through fill → react → repaid.
 
-Hosted on **Cloudflare Workers (free plan)**: one Worker serves the static Next.js export and `/api/state`;
+Hosted on **Cloudflare Workers (free plan)**: one Worker serves the static Next.js export and the public API (`/api/*`);
 a **Durable Object** runs the indexer, waking itself with alarms every 3 s and keeping its state in SQLite.
 
 ```bash
@@ -120,8 +120,33 @@ How the indexer fits the free plan:
   ```bash
   wrangler secret put SOLVER_PRIVATE_KEY      # in worker/; local dev reads worker/.dev.vars
   ```
+- **Refund keeper:** an intent nobody fills is refunded to its user automatically. Once
+  `fillDeadline + SETTLEMENT_GRACE` passes, the hosted solver calls the permissionless `IntentEscrow.refund()`.
+- **Solver activity:** every fill, skip (with the reason, e.g. `unprofitable` or `deadline too close`), refund and
+  liquidity top-up is kept (last 40, persisted in SQLite) and shown in the dashboard's Solver section.
 - **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
   intents are flagged as "Callback failed".
+
+### Public API
+
+Read-only JSON with CORS enabled. Every route is computed from the indexer's cached snapshot, so no extra RPC calls.
+
+| Route | What it returns |
+| --- | --- |
+| `GET /api` | Endpoint index |
+| `GET /api/state` | Full snapshot: intents, per-hop latency, chain sync, health, routes, solver |
+| `GET /api/quote?origin=1301&dest=84532&amount=0.01` | Best and minimum output, rate, fees (solver edge, slippage, no protocol or bridge fee), estimated open→fill and fill→repay from live medians, deadline and refund time |
+| `…/api/quote?…&user=0x…[&recipient=0x…&window=600]` | Also the exact `Intent` struct plus `approve` and `open()` calldata, ready to sign |
+| `GET /api/intents?user=&status=&origin=&dest=&solver=&limit=&offset=` | History, newest first, filterable (`status` is comma-separated) |
+| `GET /api/intents/{id}` | One intent by intent hash **or any of its tx hashes** (open, fill, react, repay) |
+| `GET /api/solver` | Hosted solver: price, edge, fills, repaid, refunds, delivered volume, median open→fill, recent activity |
+
+```bash
+B=https://recoil.recoil-worker.workers.dev
+# open an intent from a script using only the API: approve, then send steps[1].data to steps[1].to
+curl -s "$B/api/quote?origin=1301&dest=84532&amount=0.02&user=$ME" | jq '.steps'
+curl -s "$B/api/intents/<open tx hash>" | jq '{status, latency}'
+```
 
 Design: light "Airy Signal" glass style. See `web/brand.md`.
 

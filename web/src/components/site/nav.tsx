@@ -13,6 +13,7 @@ const LINKS = [
   { href: "#latency", label: "Latency" },
   { href: "#try", label: "Try it" },
   { href: "#intents", label: "Live intents" },
+  { href: "#solver", label: "Solver" },
   { href: "#health", label: "Health" },
 ];
 

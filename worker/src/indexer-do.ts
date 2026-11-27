@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import type { DashboardState, Health } from "../../web/src/lib/types";
+import type { DashboardState, Health, SolverActivity } from "../../web/src/lib/types";
 import { loadConfig, type Config } from "./config";
 import { IndexerCore, short, type PersistedState, type Rec } from "./core";
 
@@ -44,6 +44,7 @@ export class IndexerDO extends DurableObject<Env> {
         blockTimes: sql.exec<{ id: string; ts: number }>(`SELECT id, ts FROM block_times`).toArray().map((r) => [r.id, r.ts]),
         cursors: JSON.parse(meta("cursors") ?? "{}") as Record<string, string>,
         health: meta("health") ? (JSON.parse(meta("health")!) as Health) : undefined,
+        activity: meta("activity") ? (JSON.parse(meta("activity")!) as SolverActivity[]) : undefined,
       };
 
       this.core = new IndexerCore(
@@ -51,6 +52,8 @@ export class IndexerDO extends DurableObject<Env> {
         {
           saveRecord: (r) => sql.exec(`INSERT OR REPLACE INTO records (hash, json) VALUES (?, ?)`, r.hash, JSON.stringify(r)),
           saveBlockTime: (id, ts) => sql.exec(`INSERT OR REPLACE INTO block_times (id, ts) VALUES (?, ?)`, id, ts),
+          // Only written when the solver acts (fills, skips, refunds), so row writes stay low.
+          saveActivity: (a) => sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('activity', ?)`, JSON.stringify(a)),
         },
         saved,
         env.SOLVER_PRIVATE_KEY

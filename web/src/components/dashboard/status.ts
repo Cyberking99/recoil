@@ -6,7 +6,7 @@ export const STATUS_META: Record<IntentStatus, { label: string; tone: "live" | "
   reacted: { label: "Settling", tone: "live" },
   settled: { label: "Settled", tone: "done" },
   refunded: { label: "Refunded", tone: "quiet" },
-  expired: { label: "Expired · refundable", tone: "quiet" },
+  expired: { label: "Expired · refund pending", tone: "quiet" },
   rejected: { label: "Settlement rejected", tone: "danger" },
   callback_failed: { label: "Callback failed", tone: "danger" },
 };
