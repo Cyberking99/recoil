@@ -6,6 +6,7 @@ import { SectionHeading, Tag } from "@/components/site/primitives";
 import { formatDuration, formatNative, shortHash } from "@/lib/format";
 import type { DashboardState, LatencyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 
 import { HeroSwap } from "./hero-swap";
 
@@ -356,10 +357,10 @@ export function Footer({ data }: { data?: DashboardState }) {
         <div className={col}>
           <p className={head}>Sections</p>
           <ul className="space-y-2">
-            <li><a className={link} href="#how">How it works</a></li>
-            <li><a className={link} href="#latency">Latency</a></li>
-            <li><a className={link} href="#intents">Live intents</a></li>
-            <li><a className={link} href="#health">Health</a></li>
+            <li><Link className={link} href="/#how">How it works</Link></li>
+            <li><Link className={link} href="/#latency">Latency</Link></li>
+            <li><Link className={link} href="/intents">All intents</Link></li>
+            <li><Link className={link} href="/#health">Health</Link></li>
           </ul>
         </div>
         <div className={col}>
