@@ -11,6 +11,7 @@ export function Wordmark({ className }: { className?: string }) {
 const LINKS = [
   { href: "#how", label: "How it works" },
   { href: "#latency", label: "Latency" },
+  { href: "#try", label: "Try it" },
   { href: "#intents", label: "Live intents" },
   { href: "#health", label: "Health" },
 ];
@@ -38,10 +39,10 @@ export function Nav() {
           ))}
         </nav>
         <a
-          href="#intents"
+          href="#try"
           className="inline-flex h-10 items-center gap-1.5 rounded-full bg-brand-accent px-5 text-sm font-medium text-primary-foreground shadow-[0_6px_20px_-6px_oklch(0.55_0.21_257/0.6)] transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
         >
-          Watch live <ArrowDown className="size-4" aria-hidden />
+          Open an intent <ArrowDown className="size-4" aria-hidden />
         </a>
       </div>
     </header>

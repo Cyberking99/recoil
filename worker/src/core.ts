@@ -9,6 +9,7 @@ import {
   type Hex,
   type Log,
   type PublicClient,
+  type Transport,
 } from "viem";
 
 import { FillSettlerAbi } from "../../shared/abis/FillSettler";
@@ -25,10 +26,13 @@ import type {
   IntentView,
   Latency,
   LatencyStat,
+  RouteView,
   Step,
   TokenInfo,
 } from "../../web/src/lib/types";
+import type { Intent } from "../../solver/src/evaluate";
 import { SYSTEM_CONTRACT, type Config } from "./config";
+import { Solver, type FillJob } from "./solver";
 
 /*
  * Platform-neutral Recoil indexer (runs inside a Durable Object).
@@ -70,8 +74,12 @@ const reactInputParams = [
   },
 ] as const;
 
+/** The raw Intent struct, JSON-safe (big integers as decimal strings). Kept so the hosted solver can fill it. */
+export type StoredIntent = { [K in keyof Intent]: string | number };
+
 export interface Rec {
   hash: Hex;
+  intent?: StoredIntent;
   originChainId?: number;
   destChainId?: number;
   opened?: IntentView["opened"];
@@ -105,6 +113,15 @@ export interface PersistedState {
   health?: Health;
 }
 
+export interface SolverOptions {
+  key: Hex;
+  price: number;
+  minEdgeBps: bigint;
+}
+
+/** Outbound requests kept back each tick for the hosted solver (a fill costs ~6: nonce, fees, gas, send). */
+const SOLVER_RESERVE = 10;
+
 /** Thrown when a tick has used its subrequest budget; the tick stops and continues next time. */
 class BudgetExhausted extends Error {}
 
@@ -126,11 +143,13 @@ export class IndexerCore {
   private lastHealth = 0;
   private fetches = 0;
   private fetchLimit = 0;
+  private solver?: Solver;
 
   constructor(
     private cfg: Config,
     private store: Store,
     saved?: PersistedState,
+    solver?: SolverOptions,
   ) {
     // Counting fetch: every RPC call goes through it, so a tick can't exceed its subrequest budget.
     const fetchFn = (input: string | URL | Request, init?: RequestInit) => {
@@ -138,7 +157,8 @@ export class IndexerCore {
       this.fetches++;
       return fetch(input, init);
     };
-    const mk = (rpc: string) => createPublicClient({ transport: http(rpc, { retryCount: 0, timeout: 10_000, fetchFn }) }) as PublicClient;
+    const transport = (rpc: string): Transport => http(rpc, { retryCount: 0, timeout: 10_000, fetchFn });
+    const mk = (rpc: string) => createPublicClient({ transport: transport(rpc) }) as PublicClient;
     for (const c of cfg.routeChains) if (c.escrow || c.settler) this.pub.set(String(c.id), mk(c.rpc));
     this.pub.set("reactive", mk(cfg.reactive.rpc));
 
@@ -150,6 +170,10 @@ export class IndexerCore {
         this.cursors.set(k, { start, next: BigInt(next), head: BigInt(next), chunk: max, maxChunk: max });
       }
       this.health = saved.health;
+    }
+
+    if (solver) {
+      this.solver = new Solver(solver.key, cfg, (id) => this.pub.get(String(id)), transport, solver.price, solver.minEdgeBps);
     }
   }
 
@@ -192,10 +216,15 @@ export class IndexerCore {
         const addrs = [c.escrow, c.settler, c.escrow ? c.callbackProxy : undefined].filter(Boolean) as Address[];
         if (addrs.length) scans.push([String(c.id), addrs, (l) => this.onRouteLogs(c.id, l)]);
       }
-      const share = Math.max(2, Math.floor((this.fetchLimit - this.fetches) / scans.length));
-      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, share);
+      const reserve = this.solver ? SOLVER_RESERVE : 0;
+      const scanBudget = () => this.fetchLimit - reserve - this.fetches;
+      const share = Math.max(2, Math.floor(scanBudget() / scans.length));
+      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, Math.min(share, scanBudget()));
       // Any budget left (e.g. other chains are caught up) goes to whoever still has history to scan.
-      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, this.fetchLimit);
+      for (const [key, addrs, handler] of scans) await this.scan(key, addrs, handler, scanBudget());
+
+      // Fill what the scans just found (the reserve guarantees room for at least one fill).
+      if (this.solver) await this.solver.run(this.fillJobs(), this.decimals(), isBudget);
     } catch (err) {
       if (!isBudget(err)) throw err;
     }
@@ -262,6 +291,7 @@ export class IndexerCore {
         r.originChainId = chainId;
         if (ev.eventName === "IntentOpened") {
           const i = ev.args.intent;
+          r.intent = Object.fromEntries(Object.entries(i).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : v])) as StoredIntent;
           r.destChainId = Number(i.destChainId);
           r.opened = {
             ...step,
@@ -371,6 +401,40 @@ export class IndexerCore {
     }
   }
 
+  // ------------------------------------------------------------------ solver
+
+  /** Open, unfilled intents the hosted solver should look at. */
+  private fillJobs(): FillJob[] {
+    const now = Math.floor(Date.now() / 1000);
+    const jobs: FillJob[] = [];
+    for (const r of this.records.values()) {
+      if (!r.intent || r.filled || r.reacted || r.settled || !r.opened || r.opened.fillDeadline <= now) continue;
+      const s = r.intent;
+      jobs.push({
+        hash: r.hash,
+        intent: {
+          user: s.user as Address,
+          inputToken: s.inputToken as Address,
+          inputAmount: BigInt(s.inputAmount),
+          originChainId: BigInt(s.originChainId),
+          originEscrow: s.originEscrow as Address,
+          destChainId: BigInt(s.destChainId),
+          destSettler: s.destSettler as Address,
+          outputToken: s.outputToken as Address,
+          minOutput: BigInt(s.minOutput),
+          recipient: s.recipient as Address,
+          fillDeadline: Number(s.fillDeadline),
+          nonce: BigInt(s.nonce),
+        },
+      });
+    }
+    return jobs;
+  }
+
+  private decimals(): Record<string, number> {
+    return Object.fromEntries([...this.tokens].map(([k, t]) => [k, t.decimals]));
+  }
+
   // ------------------------------------------------------------------ helpers
 
   private async loadTokens() {
@@ -478,8 +542,20 @@ export class IndexerCore {
     const rc = this.cfg.reactive;
     contracts.push({ name: "RecoilReactive", chain: rc.name, address: rc.reactive, url: `${rc.explorer}/address/${rc.reactive}` });
 
-    const routes = this.cfg.routeChains.flatMap((o) =>
-      o.escrow ? this.cfg.routeChains.filter((d) => d.id !== o.id && d.settler).map((d) => ({ origin: this.ref(o.id)!, dest: this.ref(d.id)! })) : [],
+    const routes: RouteView[] = this.cfg.routeChains.flatMap((o) =>
+      o.escrow && o.inputToken
+        ? this.cfg.routeChains
+            .filter((d) => d.id !== o.id && d.settler && d.outputToken)
+            .map((d) => ({
+              origin: this.ref(o.id)!,
+              dest: this.ref(d.id)!,
+              escrow: o.escrow!,
+              settler: d.settler!,
+              input: this.token(o.id, o.inputToken!),
+              output: this.token(d.id, d.outputToken!),
+              originExplorer: o.explorer,
+            }))
+        : [],
     );
 
     return {
@@ -502,6 +578,7 @@ export class IndexerCore {
         fillToRepay: stat("fillToRepay"),
       },
       routes,
+      solver: this.solver?.info(),
       contracts,
       updatedAt: Date.now(),
     };

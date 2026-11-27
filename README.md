@@ -83,6 +83,10 @@ Live settlement timeline for every intent (opened → filled → reacted → rep
 
 **Live:** https://recoil.recoil-worker.workers.dev
 
+**Try it:** connect a browser wallet, pick Unichain → Base or Base → Unichain and open an intent. The page mints
+free test tWETH if needed, approves the escrow and calls `open()`; you only need testnet ETH for gas. A hosted
+solver fills it and the card under the form follows it live through fill → react → repaid.
+
 Hosted on **Cloudflare Workers (free plan)**: one Worker serves the static Next.js export and `/api/state`;
 a **Durable Object** runs the indexer, waking itself with alarms every 3 s and keeping its state in SQLite.
 
@@ -105,6 +109,13 @@ How the indexer fits the free plan:
 - **Budgets:** ≤ 40 outbound requests per wake-up, shared fairly across chains; HTTP 429 → back off, not shrink.
   ~29k alarms/day and throttled writes keep it inside the free Durable Object limits; an in-memory cache in the
   Worker collapses dashboard polling. A once-a-minute cron restarts the alarm chain if it ever stops.
+- **Hosted solver:** with the `SOLVER_PRIVATE_KEY` secret set (testnet-only key), the same Durable Object fills
+  open intents after each scan, using the solver's decision logic (`solver/src/evaluate.ts`). It never waits for
+  receipts (the indexer sees the `Filled` event), keeps 10 requests per wake-up in reserve for fills, and tops up
+  test-token liquidity (mint + approve) when short. Without the secret the indexer runs as before.
+  ```bash
+  wrangler secret put SOLVER_PRIVATE_KEY      # in worker/; local dev reads worker/.dev.vars
+  ```
 - **Failed callbacks:** the callback proxy only logs the payload when `settle()` fails, so those
   intents are flagged as "Callback failed".
 

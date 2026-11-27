@@ -32,7 +32,10 @@
     "BASE_RPC_URL": "https://base-sepolia-rpc.publicnode.com",
     "BASE_LOG_CHUNK": "20000",
     "LASNA_RPC_URL": "https://lasna-rpc.rnk.dev/",
-    "LASNA_LOG_CHUNK": "5000"
+    "LASNA_LOG_CHUNK": "5000",
+    // Hosted solver quote (output units per input unit) and kept edge. Its key is a secret: SOLVER_PRIVATE_KEY.
+    "SOLVER_PRICE": "2600",
+    "SOLVER_MIN_EDGE_BPS": "50"
   },
 
   "observability": { "enabled": true }

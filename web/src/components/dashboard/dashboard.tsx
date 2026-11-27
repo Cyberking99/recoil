@@ -7,6 +7,7 @@ import { Nav } from "@/components/site/nav";
 import { SectionHeading } from "@/components/site/primitives";
 
 import { IntentCard } from "./intent-card";
+import { OpenIntentSection } from "./open-intent";
 import { Footer, HealthSection, Hero, HowItWorks, LatencySection, LiveStats, NetworkStrip } from "./sections";
 import { DashboardSkeleton, EmptyIntents, ErrorPanel } from "./states";
 import { useDashboardState } from "./use-dashboard-state";
@@ -23,6 +24,7 @@ export function Dashboard() {
         <NetworkStrip data={data} />
         <HowItWorks />
         {data && <LatencySection data={data} />}
+        {data && <OpenIntentSection data={data} now={now} />}
 
         <section id="intents" aria-labelledby="intents-title" className="scroll-mt-20 py-24">
           <div className="mx-auto max-w-6xl space-y-10 px-4 sm:px-6">
@@ -48,7 +50,7 @@ export function Dashboard() {
                 <LiveStats data={data} />
                 <div className="space-y-4">
                   {data.intents.length === 0 ? (
-                    <EmptyIntents indexing={data.chains.some((c) => c.key === "origin" && c.progress < 0.999)} />
+                    <EmptyIntents indexing={data.chains.some((c) => c.progress < 0.999)} />
                   ) : (
                     data.intents.map((i) => <IntentCard key={i.hash} intent={i} now={now} />)
                   )}

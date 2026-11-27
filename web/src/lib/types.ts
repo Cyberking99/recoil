@@ -20,6 +20,26 @@ export interface ChainRef {
   short: string;
 }
 
+/** One live route, with everything a wallet needs to open an intent on it. */
+export interface RouteView {
+  origin: ChainRef;
+  dest: ChainRef;
+  escrow: string;
+  settler: string;
+  input: TokenInfo;
+  output: TokenInfo;
+  originExplorer: string;
+}
+
+/** The hosted solver (runs inside the indexer). Its quote lets the UI pick a fillable minOutput. */
+export interface SolverInfo {
+  address: string;
+  /** output units per 1 input unit */
+  price: number;
+  minEdgeBps: number;
+  lastError?: string;
+}
+
 export type IntentStatus =
   | "open"
   | "filled"
@@ -118,7 +138,8 @@ export interface DashboardState {
     reactToRepay: LatencyStat;
     fillToRepay: LatencyStat;
   };
-  routes: { origin: ChainRef; dest: ChainRef }[];
+  routes: RouteView[];
+  solver?: SolverInfo;
   contracts: ContractRef[];
   updatedAt: number;
 }

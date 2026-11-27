@@ -53,6 +53,13 @@ export class IndexerDO extends DurableObject<Env> {
           saveBlockTime: (id, ts) => sql.exec(`INSERT OR REPLACE INTO block_times (id, ts) VALUES (?, ?)`, id, ts),
         },
         saved,
+        env.SOLVER_PRIVATE_KEY
+          ? {
+              key: env.SOLVER_PRIVATE_KEY as `0x${string}`,
+              price: Number(env.SOLVER_PRICE ?? 2600),
+              minEdgeBps: BigInt(env.SOLVER_MIN_EDGE_BPS ?? 50),
+            }
+          : undefined,
       );
     });
   }
