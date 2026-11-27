@@ -8,6 +8,7 @@ import { Nav } from "@/components/site/nav";
 import { SectionHeading } from "@/components/site/primitives";
 
 import { IntentCard } from "./intent-card";
+import { IntentFlowProvider } from "./intent-flow";
 import { OpenIntentSection } from "./open-intent";
 import { SolverSection } from "./solver-panel";
 import { Footer, HealthSection, Hero, HowItWorks, LatencySection, LiveStats, NetworkStrip } from "./sections";
@@ -25,11 +26,13 @@ export function Dashboard() {
     <>
       <Nav />
       <main>
-        <Hero data={data} />
-        <NetworkStrip data={data} />
-        <HowItWorks />
-        {data && <LatencySection data={data} />}
-        {data && <OpenIntentSection data={data} now={now} />}
+        <IntentFlowProvider data={data}>
+          <Hero data={data} />
+          <NetworkStrip data={data} />
+          <HowItWorks />
+          {data && <LatencySection data={data} />}
+          {data && <OpenIntentSection data={data} now={now} />}
+        </IntentFlowProvider>
 
         <section id="intents" aria-labelledby="intents-title" className="scroll-mt-20 py-24">
           <div className="mx-auto max-w-6xl space-y-10 px-4 sm:px-6">
@@ -125,7 +128,16 @@ function IntentList({ intents, now }: { intents: IntentView[]; now?: number }) {
     return intents.filter((i) => {
       if (statuses && !statuses.includes(i.status)) return false;
       if (!q) return true;
-      const fields = [i.hash, i.opened?.user, i.filled?.solver, i.opened?.tx, i.filled?.tx, i.reacted?.tx, i.callbackFailed?.tx, i.settled?.tx];
+      const fields = [
+        i.hash,
+        i.opened?.user,
+        i.filled?.solver,
+        i.opened?.tx,
+        i.filled?.tx,
+        i.reacted?.tx,
+        i.callbackFailed?.tx,
+        i.settled?.tx,
+      ];
       return fields.some((f) => f?.toLowerCase().includes(q));
     });
   }, [intents, query, filter]);
@@ -159,7 +171,9 @@ function IntentList({ intents, now }: { intents: IntentView[]; now?: number }) {
               }}
               className={cn(
                 "h-9 shrink-0 rounded-full border px-3 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                filter === f.key ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground",
+                filter === f.key
+                  ? "border-transparent bg-primary text-primary-foreground"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground",
               )}
             >
               {f.label}
