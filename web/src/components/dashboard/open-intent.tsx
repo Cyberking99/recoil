@@ -39,8 +39,22 @@ interface Balances {
 
 const focusRing = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none";
 
+/** The hero form hands its route + amount to this panel with this event, then scrolls here. */
+export const PREFILL_EVENT = "recoil:prefill";
+export interface Prefill {
+  routeIdx: number;
+  amount: string;
+}
+
+/** Index of the route going the other way (Unichain → Base ⇄ Base → Unichain). */
+export function reverseRoute(routes: RouteView[], idx: number) {
+  const r = routes[idx];
+  const back = r ? routes.findIndex((x) => x.origin.id === r.dest.id && x.dest.id === r.origin.id) : -1;
+  return back >= 0 ? back : idx;
+}
+
 /** Solver quote: output for `amountIn` at `price`, minus the solver's edge and our slippage. */
-function quote(amountIn: bigint, route: RouteView, price: number, edgeBps: number) {
+export function quote(amountIn: bigint, route: RouteView, price: number, edgeBps: number) {
   const priceScaled = BigInt(Math.round(price * Number(PRICE_SCALE)));
   const full = (amountIn * priceScaled * 10n ** BigInt(route.output.decimals)) / (10n ** BigInt(route.input.decimals) * PRICE_SCALE);
   return (full * (10_000n - BigInt(edgeBps) - SLIPPAGE_BPS)) / 10_000n;
@@ -68,7 +82,7 @@ async function retry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
   }
 }
 
-function parseAmount(raw: string, decimals: number): bigint | undefined {
+export function parseAmount(raw: string, decimals: number): bigint | undefined {
   const n = Number(raw);
   if (!raw.trim() || !Number.isFinite(n) || n <= 0 || n > MAX_AMOUNT) return undefined;
   try {
@@ -96,6 +110,18 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
     [route, amountIn, data.solver?.price, data.solver?.minEdgeBps],
   );
   const busy = phase !== "idle";
+
+  useEffect(() => {
+    const onPrefill = (e: Event) => {
+      const p = (e as CustomEvent<Prefill>).detail;
+      if (busy) return;
+      setRouteIdx(p.routeIdx);
+      setAmount(p.amount);
+      setError(undefined);
+    };
+    window.addEventListener(PREFILL_EVENT, onPrefill);
+    return () => window.removeEventListener(PREFILL_EVENT, onPrefill);
+  }, [busy]);
 
   const refresh = useCallback(async () => {
     if (!account || !route) return setBalances(undefined);
@@ -258,9 +284,18 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
             </div>
 
             <div className="relative z-10 -my-3 flex justify-center">
-              <span className="flex size-9 items-center justify-center rounded-xl border border-border bg-card shadow-sm">
+              <button
+                type="button"
+                onClick={() => setRouteIdx((i) => reverseRoute(routes, i))}
+                disabled={busy || routes.length < 2}
+                aria-label="Flip direction"
+                className={cn(
+                  "flex size-9 items-center justify-center rounded-xl border border-border bg-card shadow-sm transition-transform hover:rotate-180 disabled:opacity-50",
+                  focusRing,
+                )}
+              >
                 <ArrowDownUp className="size-4" aria-hidden />
-              </span>
+              </button>
             </div>
 
             <div className="rounded-2xl border border-border/70 bg-card/70 p-4">

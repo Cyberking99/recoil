@@ -1,20 +1,19 @@
-import { ArrowDown, ArrowDownUp, ExternalLink, FileCheck2, Lock, Radar, Zap } from "lucide-react";
+import { ExternalLink, FileCheck2, Lock, Radar, Zap } from "lucide-react";
 
 import { HeroDecor } from "@/components/site/decor";
 import { Wordmark } from "@/components/site/nav";
 import { SectionHeading, Tag } from "@/components/site/primitives";
-import { formatAmount, formatDuration, formatNative, shortHash } from "@/lib/format";
+import { formatDuration, formatNative, shortHash } from "@/lib/format";
 import type { DashboardState, LatencyStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+import { HeroSwap } from "./hero-swap";
 
 const focusRing = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none";
 
 // ------------------------------------------------------------------ hero
 
 export function Hero({ data }: { data?: DashboardState }) {
-  const latest = data?.intents.find((i) => i.status === "settled");
-  const o = latest?.opened;
-
   return (
     <section id="top" aria-labelledby="hero-title" className="relative isolate overflow-hidden">
       <HeroDecor />
@@ -30,50 +29,7 @@ export function Hero({ data }: { data?: DashboardState }) {
           oracle.
         </p>
 
-        {/* Latest settlement card */}
-        <div className="glass mt-12 w-full max-w-md rounded-3xl p-3 text-left">
-          <div className="rounded-2xl border border-border/70 bg-card/70 p-4">
-            <p className="text-base text-muted-foreground">User locks · {latest?.origin.name ?? "origin chain"}</p>
-            <p className="mt-1 flex items-baseline justify-between gap-3">
-              <span className="text-[2rem] tracking-[-0.03em] tabular-nums">
-                {o ? formatAmount(o.inputAmount, o.input.decimals) : "—"}
-              </span>
-              <span className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-sm font-medium">
-                {o?.input.symbol ?? "tWETH"}
-              </span>
-            </p>
-          </div>
-          <div className="relative z-10 -my-3 flex justify-center">
-            <span className="flex size-9 items-center justify-center rounded-xl border border-border bg-card shadow-sm">
-              <ArrowDownUp className="size-4" aria-hidden />
-            </span>
-          </div>
-          <div className="rounded-2xl border border-border/70 bg-card/70 p-4">
-            <p className="text-base text-muted-foreground">Recipient gets · {latest?.dest?.name ?? "destination chain"}</p>
-            <p className="mt-1 flex items-baseline justify-between gap-3">
-              <span className="text-[2rem] tracking-[-0.03em] tabular-nums">
-                {latest?.filled && o ? formatAmount(latest.filled.amountOut, o.output.decimals, 2) : "—"}
-              </span>
-              <span className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-sm font-medium">
-                {o?.output.symbol ?? "tUSDC"}
-              </span>
-            </p>
-          </div>
-          <a
-            href="#intents"
-            className={cn(
-              "mt-3 flex h-12 items-center justify-center gap-2 rounded-2xl bg-brand-accent text-base font-medium text-primary-foreground transition-transform hover:-translate-y-px",
-              focusRing,
-            )}
-          >
-            {latest?.latency.fillToRepay !== undefined
-              ? `Solver repaid in ${formatDuration(latest.latency.fillToRepay)}`
-              : data
-                ? "See live intents"
-                : "Loading latest settlement…"}
-            <ArrowDown className="size-4" aria-hidden />
-          </a>
-        </div>
+        <HeroSwap data={data} />
       </div>
     </section>
   );
