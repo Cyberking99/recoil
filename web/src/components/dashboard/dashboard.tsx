@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { FooterWordmark } from "@/components/site/decor";
 import { Nav } from "@/components/site/nav";
@@ -15,6 +15,7 @@ import { useDashboardState } from "./use-dashboard-state";
 export function Dashboard() {
   const { data, error, loading, retry } = useDashboardState();
   const now = useNow(5_000);
+  useScrollToHashOnce(Boolean(data));
 
   return (
     <>
@@ -66,6 +67,20 @@ export function Dashboard() {
       <Footer data={data} />
     </>
   );
+}
+
+/**
+ * Sections below the hero render only once data arrives, so a deep link like /#try has nothing to scroll to on
+ * load. Scroll to it once, after the first snapshot renders.
+ */
+function useScrollToHashOnce(ready: boolean) {
+  const done = useRef(false);
+  useEffect(() => {
+    if (!ready || done.current) return;
+    done.current = true;
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (id) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+  }, [ready]);
 }
 
 /**

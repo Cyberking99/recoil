@@ -196,9 +196,12 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
 
             <div className="mt-2 rounded-2xl border border-border/70 bg-card/70 p-4">
               <label htmlFor="intent-amount" className="flex items-baseline justify-between gap-3 text-base text-muted-foreground">
-                <span>You lock · {route.origin.name}</span>
+                <span className="min-w-0">
+                  You lock · <span className="sm:hidden">{route.origin.short}</span>
+                  <span className="hidden sm:inline">{route.origin.name}</span>
+                </span>
                 {balances && tokensKnown && (
-                  <span className="font-mono text-xs tabular-nums">
+                  <span className="shrink-0 font-mono text-xs whitespace-nowrap tabular-nums">
                     {formatAmount(balances.token.toString(), route.input.decimals)} {route.input.symbol}
                   </span>
                 )}
@@ -232,7 +235,10 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
             </div>
 
             <div className="rounded-2xl border border-border/70 bg-card/70 p-4">
-              <p className="text-base text-muted-foreground">You receive at least · {route.dest.name}</p>
+              <p className="text-base text-muted-foreground">
+                You receive at least · <span className="sm:hidden">{route.dest.short}</span>
+                <span className="hidden sm:inline">{route.dest.name}</span>
+              </p>
               <p className="mt-1 flex items-baseline justify-between gap-3">
                 <span className="text-[2rem] tracking-[-0.03em] tabular-nums">
                   {minOutput !== undefined ? Number(formatUnits(minOutput, route.output.decimals)).toLocaleString("en-US", { maximumFractionDigits: 2 }) : "—"}
