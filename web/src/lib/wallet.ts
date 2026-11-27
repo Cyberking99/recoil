@@ -31,13 +31,29 @@ export const FAUCETS: Record<number, string> = {
 // Minimal ABIs (the dashboard bundle stays independent of ../shared).
 const INTENT_TUPLE =
   "(address user, address inputToken, uint256 inputAmount, uint256 originChainId, address originEscrow, uint256 destChainId, address destSettler, address outputToken, uint256 minOutput, address recipient, uint32 fillDeadline, uint256 nonce)";
-export const escrowAbi = parseAbi([`function open(${INTENT_TUPLE} intent) returns (bytes32 intentHash)`]);
+// Custom errors are listed so viem can decode reverts into names instead of a bare selector.
+const ERRORS = [
+  "error InvalidIntent()",
+  "error AlreadyExists()",
+  "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
+  "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
+  "error SafeERC20FailedOperation(address token)",
+] as const;
+export const escrowAbi = parseAbi([`function open(${INTENT_TUPLE} intent) returns (bytes32 intentHash)`, ...ERRORS]);
 export const tokenAbi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
   "function mint(address to, uint256 amount)",
+  ...ERRORS,
 ]);
+
+const FRIENDLY: Record<string, string> = {
+  ERC20InsufficientAllowance: "The escrow's allowance isn't visible yet. Wait a few seconds and try again.",
+  ERC20InsufficientBalance: "Not enough tWETH in your wallet for this amount.",
+  InvalidIntent: "The intent was rejected (deadline or route mismatch). Refresh the page and try again.",
+  AlreadyExists: "This intent already exists. Try again (a new nonce is picked each time).",
+};
 
 const publicClients = new Map<number, PublicClient>();
 /** Read-only client on the chain's public RPC (the wallet may be on another chain). */
@@ -74,7 +90,13 @@ export function walletError(err: unknown): string {
   if (e.code === 4001 || e.cause?.code === 4001 || /rejected|denied/i.test(e.shortMessage ?? e.message ?? "")) {
     return "Request rejected in your wallet.";
   }
-  return (e.shortMessage ?? e.message ?? "Something went wrong").split("\n")[0];
+  // viem's ContractFunctionRevertedError carries the decoded error name somewhere in the cause chain.
+  for (let c = err as { data?: { errorName?: string }; cause?: unknown } | undefined, i = 0; c && i < 8; c = c.cause as typeof c, i++) {
+    const name = c.data?.errorName;
+    if (name) return FRIENDLY[name] ?? `Reverted: ${name}`;
+  }
+  const lines = (e.shortMessage ?? e.message ?? "Something went wrong").split("\n").filter((l) => l.trim());
+  return lines.slice(0, 2).join(" ");
 }
 
 /** The injected wallet (MetaMask, Rabby, Coinbase Wallet…): account, chain, connect. */

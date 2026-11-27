@@ -46,6 +46,28 @@ function quote(amountIn: bigint, route: RouteView, price: number, edgeBps: numbe
   return (full * (10_000n - BigInt(edgeBps) - SLIPPAGE_BPS)) / 10_000n;
 }
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Polls `check` (every 1s, up to ~12s) until it returns true. */
+async function waitFor(check: () => Promise<boolean>) {
+  for (let i = 0; i < 12; i++) {
+    if (await check().catch(() => false)) return;
+    await pause(1_000);
+  }
+}
+
+/** Retries a read that may hit a lagging RPC node (e.g. a simulation right after an approve). */
+async function retry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= tries || (err as { code?: number }).code === 4001) throw err;
+      await pause(1_500);
+    }
+  }
+}
+
 function parseAmount(raw: string, decimals: number): bigint | undefined {
   const n = Number(raw);
   if (!raw.trim() || !Number.isFinite(n) || n <= 0 || n > MAX_AMOUNT) return undefined;
@@ -126,6 +148,11 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
         setPhase("approve");
         const tx = await wallet.writeContract({ address: input, abi: tokenAbi, functionName: "approve", args: [escrow, amountIn] });
         await pub.waitForTransactionReceipt({ hash: tx });
+        // Public RPCs are load-balanced: the node answering the next call may lag the one that saw the
+        // receipt. Wait until the new allowance is visible before simulating open().
+        await waitFor(async () =>
+          (await pub.readContract({ address: input, abi: tokenAbi, functionName: "allowance", args: [account, escrow] })) >= amountIn,
+        );
       }
 
       setPhase("open");
@@ -143,7 +170,9 @@ export function OpenIntentSection({ data, now }: { data: DashboardState; now?: n
         fillDeadline: Math.floor(Date.now() / 1000) + FILL_WINDOW_SEC,
         nonce: BigInt(Math.floor(Math.random() * Number.MAX_SAFE_INTEGER)),
       };
-      const { request, result } = await pub.simulateContract({ account, address: escrow, abi: escrowAbi, functionName: "open", args: [intent] });
+      const { request, result } = await retry(() =>
+        pub.simulateContract({ account, address: escrow, abi: escrowAbi, functionName: "open", args: [intent] }),
+      );
       const tx = await wallet.writeContract(request);
       setTracked({ hash: result, tx, txUrl: `${route.originExplorer}/tx/${tx}` });
       setPhase("confirm");
