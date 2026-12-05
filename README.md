@@ -161,3 +161,7 @@ Design: light "Airy Signal" glass style. See `web/brand.md`.
 | Origin + destination         | Base Sepolia     | 84532    |
 | Reactive (settlement)        | Reactive Lasna   | 5318007  |
 | Legacy first deploy (origin) | Ethereum Sepolia | 11155111 |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
